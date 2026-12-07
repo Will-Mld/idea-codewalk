@@ -113,6 +113,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private long connectionGeneration, phraseSeq;
     private boolean disposed, updatingCombos;
     private String currentPhraseId, lastFollowedId, walkLoading, walkMissing, lastDiagramKey;
+    private PlayerEvent.Phrase followAfterLoad;          // L1: a phrase that came while its walk (and so its root) was loading
+    private String followNote, beforeFollowNote;         // L2: the status line's follow note, and what it replaced
     private WalkIndex walk;
     private dev.arahet.idea.core.NativePlayer.Running running;     // the player this panel started (null if attached)
     private final Map<String, String> qaNote = new HashMap<>();     // qid -> "answering…" / "failed: …"
@@ -184,12 +186,15 @@ final class CodewalkPanel extends JPanel implements Disposable {
         follow.setSelected(props.getBoolean(KEY_FOLLOW, true));
         follow.addActionListener(e -> {
             props.setValue(KEY_FOLLOW, follow.isSelected(), true);
-            if (!follow.isSelected()) { follower.reset(); go.setVisible(false); }
+            if (!follow.isSelected()) {
+                follower.reset(); go.setVisible(false);
+                ++phraseSeq; followAfterLoad = null; setFollowNote(null);   // review L1L2-01 #2, #4: no late lookup, no stale note
+            }
         });
         diagram.setSelected(props.getBoolean(KEY_DIAGRAM, true));
         diagram.addActionListener(e -> diagramToggled());
         go.setVisible(false);
-        go.addActionListener(e -> { if (follow.isSelected()) follower.jumpPending(); go.setVisible(follower.hasPending()); });
+        go.addActionListener(e -> { if (follow.isSelected() && follower.jumpPending()) setFollowNote(null); go.setVisible(follower.hasPending()); });
         JPanel toggles = row(follow, diagram, go);
 
         // ask
@@ -253,7 +258,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
 
         idleTimer = new Timer(1000, e -> {
             if (disposed || project.isDisposed() || !follow.isSelected()) return;
-            follower.jumpIfIdle();
+            if (follower.jumpIfIdle()) setFollowNote(null);
             go.setVisible(follower.hasPending());
         });
         idleTimer.start();
@@ -519,6 +524,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
         follower.reset();
         go.setVisible(false);
         playerStatus = null; currentPhraseId = null; lastFollowedId = null; walkLoading = null; walkMissing = null; lastDiagramKey = null;
+        followAfterLoad = null; followNote = null; beforeFollowNote = null;
         walk = null;                                       // M03: the next player may play another file with the same id
         play.setText("▶");
         diagramWindow.setPlaying(false);
@@ -646,7 +652,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
             catch (java.io.IOException | RuntimeException ex) { w = null; }
             WalkIndex found = w;
             postForConnection(generation, () -> {        // the started file is exact: it replaces a lookup by id (M03)
-                if (found != null && (walk == null || found.id.equals(walk.id))) { walk = found; walkMissing = null; maybePrime(); }
+                if (found != null && (walk == null || found.id.equals(walk.id))) { walk = found; walkMissing = null; maybePrime(); followHeld(); }
             });
         });
     }
@@ -668,11 +674,11 @@ final class CodewalkPanel extends JPanel implements Disposable {
             postForConnection(generation, () -> {
                 WalkIndex found2 = result;
                 walkLoading = null;
-                if (found2 == null) { walkMissing = scriptId; status.setText("Walk \"" + scriptId + "\" is not in this project; following phrase events only"); return; }
+                if (found2 == null) { walkMissing = scriptId; status.setText("Walk \"" + scriptId + "\" is not in this project; following phrase events only"); followHeld(); return; }
                 walk = found2;
                 maybePrime();
                 PlayerEvent.Phrase p = currentPhraseId == null || currentPhraseId.equals(lastFollowedId) ? null : walk.phrase(currentPhraseId);
-                if (p != null) show(p);
+                if (p != null) show(p); else followHeld();
             });
         });
     }
@@ -685,14 +691,18 @@ final class CodewalkPanel extends JPanel implements Disposable {
     }
 
     private void followInEditor(PlayerEvent.Phrase phrase) {
+        // L1: the walk names its own root (the starter kit's is ../../sample-source); until it has loaded, a path would
+        // be resolved against the project and not be found. Hold the phrase; followHeld() follows it once the walk is in.
+        if (walk == null && walkLoading != null) { followAfterLoad = phrase; ++phraseSeq; return; }   // ++: an older lookup must not land
+        followAfterLoad = null;
         String path = PathResolver.resolve(codeRoot(), root, phrase.file, SystemInfo.isWindows);
         long seq = ++phraseSeq, generation = connectionGeneration;
-        if (path != null && !PathResolver.inside(root, path)) { status.setText(phrase.file + " is outside this project: not opened"); return; }
+        if (path != null && !PathResolver.inside(root, path)) { setFollowNote(phrase.file + " is outside this project: not opened"); return; }
         if (!phrase.hasCode() || path == null) { applyFollow(phrase, path, null); return; }
         String project0 = root;
         ApplicationManager.getApplication().executeOnPooledThread(() -> {     // VFS lookup off the EDT (review W2)
             if (java.nio.file.Files.exists(Path.of(path)) && !PathResolver.insideReal(project0, path)) {   // M04: a link out of the project
-                postForConnection(generation, () -> { if (seq == phraseSeq) status.setText(phrase.file + " leads outside this project (a link): not opened"); });
+                postForConnection(generation, () -> { if (seq == phraseSeq) setFollowNote(phrase.file + " leads outside this project (a link): not opened"); });
                 return;
             }
             VirtualFile vf = EditorFollower.lookUp(path);
@@ -703,7 +713,40 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private void applyFollow(PlayerEvent.Phrase phrase, String path, VirtualFile vf) {
         String note = follower.show(phrase, path, vf);
         go.setVisible(follower.hasPending());
-        if (note != null) status.setText(note);
+        if (note != null || !follower.hasPending()) setFollowNote(note);   // a repeated event keeps "you are typing, use Go"
+    }
+
+    /** L1: the walk has loaded (or is not in the project): follow the phrase held meanwhile, if it is still the last one shown. */
+    private void followHeld() {
+        PlayerEvent.Phrase held = followAfterLoad;
+        followAfterLoad = null;
+        if (held == null || !held.id.equals(lastFollowedId) || !follow.isSelected()) return;
+        // review L1L2-01 #1: the player may have moved on meanwhile (a state-only event; every event carries its state):
+        // follow where it is now, or nothing if that phrase can't be resolved, never the older held one
+        if (currentPhraseId != null && !currentPhraseId.equals(held.id)) {
+            PlayerEvent.Phrase now = walk != null ? walk.phrase(currentPhraseId) : null;
+            if (now != null) show(now);
+            return;
+        }
+        PlayerEvent.Phrase p = walk != null ? walk.phrase(held.id) : null;
+        followInEditor(p != null ? p : held);
+    }
+
+    /**
+     * L2: a note about following (not found, outside the project, "you are typing, use Go") shows until a later phrase
+     * follows cleanly or the held jump happens; then the status line gets back what the note replaced, unless
+     * something else has written to it meanwhile.
+     */
+    private void setFollowNote(String note) {
+        if (note != null) {
+            if (followNote == null || !followNote.equals(status.getText())) beforeFollowNote = status.getText();
+            followNote = note;
+            status.setText(note);
+        } else if (followNote != null) {
+            if (followNote.equals(status.getText())) status.setText(beforeFollowNote == null || beforeFollowNote.isEmpty() ? " " : beforeFollowNote);
+            followNote = null;
+            beforeFollowNote = null;
+        }
     }
 
     private String currentDiagramId;                          // the diagram on show (for clicks on its parts)

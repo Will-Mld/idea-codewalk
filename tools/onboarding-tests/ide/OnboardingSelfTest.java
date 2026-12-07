@@ -367,6 +367,32 @@ public final class OnboardingSelfTest implements ApplicationStarter {
             check("first play: the card hides itself once the walk plays, and stays hidden app-wide",
                     hid && props.getBoolean(WelcomeCard.KEY_HIDDEN, false), edt(ps2::mcpStatus).toString());
             edt(() -> render(ps2, 380, "panel-playing.png"));
+            // L1 + L2 (found live 8 Dec): the kit's walk keeps its code outside the project root (../../sample-source)
+            String[] pc = walks.isEmpty() ? null : plainThenCoded(walks.get(0).file());
+            if (pc != null) {
+                String want = "sample-source/" + pc[2] + ":" + pc[3];
+                edt(() -> ps2.mcpCommand("goto", pc[0]));       // no code: a note
+                boolean noted = waitFor(30, () -> callEdt(ps2::mcpStatus).get("statusLine").getAsString().contains("no code"));
+                edt(() -> ps2.mcpCommand("goto", pc[1]));       // headless: no page plays the clip, so go on by hand
+                boolean onCoded = waitFor(60, () -> codeLine(callEdt(ps2::mcpStatus)).endsWith(want));
+                edt(() -> ps2.mcpCommand("pause", null));
+                waitFor(30, () -> "paused".equals(callEdt(ps2::mcpStatus).getAsJsonObject("player").get("status").getAsString()));
+                JsonObject s2 = edt(ps2::mcpStatus);
+                check("follow: a phrase without code is noted, and the next phrase that follows cleanly takes the note away (L2)",
+                        noted && onCoded && !s2.get("statusLine").getAsString().contains("no code"), codeLine(s2) + " / " + s2.get("statusLine"));
+                // a panel that attaches gets the current phrase in the player's hello, before it has loaded the walk
+                String current = codeLine(s2);
+                int port = s2.get("port").getAsInt();
+                CodewalkPanel ps3 = edt(() -> new CodewalkPanel(sp));
+                edt(() -> ps3.mcpAttach(port));
+                boolean followed = waitFor(60, () -> !current.isEmpty() && codeLine(callEdt(ps3::mcpStatus)).equals(current));
+                JsonObject s3 = edt(ps3::mcpStatus);
+                check("follow: the first phrase after attaching opens from the walk's own root (" + current.replaceAll(".*sample-source/", "sample-source/")
+                                + "), not \"Not found\" in the project (L1)",
+                        followed && current.contains("sample-source/") && !s3.get("statusLine").getAsString().startsWith("Not found"),
+                        codeLine(s3) + " / " + s3.get("statusLine"));
+                edt(() -> { Disposer.dispose(ps3); return null; });
+            } else check("follow: the kit's walk has a phrase without code just before one with code", false, walks.toString());
             edt(ps2::mcpStop);
             check("first play: the player stops", waitFor(60, () -> !callEdt(ps2::mcpStatus).get("connected").getAsBoolean()
                     && !callEdt(ps2::mcpStatus).get("startedByPlugin").getAsBoolean()), null);
@@ -573,6 +599,26 @@ public final class OnboardingSelfTest implements ApplicationStarter {
             out.add(r instanceof javax.swing.JLabel l ? l.getText() : String.valueOf(box.getItemAt(i)));
         }
         return out;
+    }
+
+    /** In walk order, a phrase without code directly followed by one with code: {plainId, codedId, codedFile, codedStart}. */
+    private static String[] plainThenCoded(Path walkFile) throws Exception {
+        JsonObject w = JsonParser.parseString(Files.readString(walkFile, StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject prev = null;
+        for (var c : w.getAsJsonArray("chapters")) for (var it : c.getAsJsonObject().getAsJsonArray("items"))
+            for (var e : it.getAsJsonObject().getAsJsonArray("phrases")) {
+                JsonObject p = e.getAsJsonObject();
+                if (prev != null && !(prev.get("code") instanceof JsonObject) && p.get("code") instanceof JsonObject k)
+                    return new String[]{prev.get("id").getAsString(), p.get("id").getAsString(), k.get("file").getAsString(), String.valueOf(k.get("start").getAsInt())};
+                prev = p;
+            }
+        return null;
+    }
+
+    /** The Codewalk highlight in a panel's status as "path:line" (forward slashes), or "". */
+    private static String codeLine(JsonObject status) {
+        JsonObject e = status.getAsJsonObject("editor");
+        return e == null || e.get("file") == null || e.get("file").isJsonNull() ? "" : e.get("file").getAsString().replace('\\', '/') + ":" + e.get("line").getAsInt();
     }
 
     private static boolean waitFor(int seconds, BooleanSupplier s) throws InterruptedException {
