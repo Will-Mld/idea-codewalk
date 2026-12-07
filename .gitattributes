@@ -1,0 +1,6 @@
+# Line endings as committed, on every platform: LF, except Windows batch files.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.jar binary
+*.png binary

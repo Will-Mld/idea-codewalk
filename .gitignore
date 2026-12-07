@@ -1,0 +1,21 @@
+# Build output and this machine's build paths
+build/
+build.local.sh
+.gradle/
+.intellijPlatform/
+# JVM crash logs
+hs_err_pid*.log
+# PlantUML's release jar (17.9 MB): shipped in the plugin ZIP, not kept in git. The build checks it against
+# third-party/plantuml/plantuml.sha256; get it from https://github.com/plantuml/plantuml/releases/tag/v1.2026.9
+third-party/plantuml/*.jar
+# PlantUML's sources jar, attached to each GitHub release (not shipped in the plugin, not kept in git)
+third-party/plantuml-sources/
+# Tests that drive a running IDEA through its MCP server: kept on the developer's machine, not in the repository. The isolated onboarding test (tools/onboarding-tests) stays: it runs inside a headless test IDE.
+tools/mcp-scenarios/
+tools/mcp_probe.py
+# IDE and OS files
+.idea/
+*.iml
+out/
+__pycache__/
+.DS_Store

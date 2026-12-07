@@ -1,0 +1,189 @@
+PlantUML 1.2026.9, MIT edition, shipped unchanged with the Codewalk plugin
+==========================================================================
+
+File     plantuml-mit-1.2026.9.jar (this folder), 17,893,617 bytes
+SHA-256  835b2f2eb1d756da3f03bffdbd0baf252b4b858547a741ac8e972958a09c7f91
+         (the release file https://github.com/plantuml/plantuml/releases/download/v1.2026.9/plantuml-mit-1.2026.9.jar)
+Use      "+ New walk" runs it as a separate program, with the IDE's own Java, to draw a new walk's diagrams.
+         The Codewalk plugin does not load or link it.
+
+This jar is NOT covered by the Codewalk licence (LICENSE.md). It is provided under its own licences, which are
+given here and which the Codewalk licence does not limit:
+
+  - PlantUML: the MIT License (part 1 below).
+  - ditaa, in the packages org.stathissideris.*: the GNU Lesser General Public License, version 3 or (at your
+    option) any later version (part 2; texts: LGPL-3.0.txt and GPL-3.0.txt in this folder).
+  - Smetana, PlantUML's Java translation of Graphviz/Dot, in the packages gen.*, h.* and smetana.*: the Eclipse
+    Public License 1.0 (part 3; text: EPL-1.0.txt in this folder).
+  - The icons, sprites, themes and libraries named at the end of part 1: as stated there by their authors.
+  - A minimal Graphviz for Windows, packed in net/sourceforge/plantuml/windowsdot/graphviz.dat: Graphviz 2.44.1
+    (dot.exe, cdt, cgraph, gvc, pathplan, xdot and the core and dot-layout plugins), (c) AT&T Intellectual Property
+    and the Graphviz contributors, under the Eclipse Public License 1.0 (its own LICENSE.txt in that archive; text:
+    EPL-1.0.txt in this folder); with expat 2.1.0 (expat.dll) under the MIT License (part 4), and Microsoft's Visual
+    C++ runtime (vcruntime140.dll, 14.24), which the PlantUML project redistributes under Microsoft's terms for that
+    runtime. The PlantUML project says PlantUML unpacks these into a temporary folder and runs dot.exe from there
+    only on Windows when no Graphviz is installed.
+
+No warranty. The jar is provided as is, without warranty of any kind and without liability, on behalf of all of
+its authors and contributors (see the licences). Any terms that differ from these licences are offered by the
+Codewalk developer alone, not by PlantUML's or Graphviz's authors.
+
+Source code. The complete source code of this edition, including the ditaa and Smetana parts, is published by the
+PlantUML project:
+  https://repo1.maven.org/maven2/net/sourceforge/plantuml/plantuml-mit/1.2026.9/plantuml-mit-1.2026.9-sources.jar
+  https://github.com/plantuml/plantuml/tree/v1.2026.9
+A copy of that sources jar (plantuml-mit-1.2026.9-sources.jar, SHA-256
+88e30e43639555a6963c270bc6245906b81e8cc65140645f416795d0e0bc71c3) is attached to each Codewalk plugin release at
+https://github.com/Will-Mld/idea-codewalk/releases. The bundled Graphviz is built from Graphviz 2.44.1
+(https://gitlab.com/graphviz/graphviz/-/tags/2.44.1; the PlantUML project's Windows build:
+https://github.com/plantuml/graphviz-distributions, graphviz_lite_2.44.1_win32.zip), expat from
+https://github.com/libexpat/libexpat/tree/R_2_1_0.
+You may replace this jar with your own build: Codewalk runs whatever plantuml*.jar it finds in this folder.
+
+1. PlantUML's licence, as the jar prints it (java -jar plantuml-mit-1.2026.9.jar -license)
+----------------------------------------------------------------------------------------
+
++=======================================================================
+| 
+|      PlantUML : a free UML diagram generator
+| 
++=======================================================================
+ 
+(C) Copyright 2009-2027, Arnaud Roques
+ 
+Project Info:  https://plantuml.com
+ 
+If you like this project or if you find it useful, you can support us at:
+ 
+https://plantuml.com/patreon (only 1$ per month!)
+https://plantuml.com/liberapay (only 1€ per month!)
+https://plantuml.com/paypal
+
+ 
+PlantUML is free software; you can redistribute it and/or modify it
+under the terms of the MIT License.
+ 
+See http://opensource.org/licenses/MIT
+ 
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+ 
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+ 
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ 
+PlantUML can occasionally display sponsored or advertising messages. Those
+messages are usually generated on welcome or error images and never on
+functional diagrams.
+See https://plantuml.com/professional if you want to remove them
+ 
+Images (whatever their format : PNG, SVG, EPS...) generated by running PlantUML
+are owned by the author of their corresponding sources code (that is, their
+textual description in PlantUML language). Those images are not covered by
+this MIT license.
+ 
+The generated images can then be used without any reference to the MIT license.
+It is not even necessary to stipulate that they have been generated with PlantUML,
+although this will be appreciated by the PlantUML team.
+ 
+There is an exception : if the textual description in PlantUML language is also covered
+by any license, then the generated images are logically covered
+by the very same license.
+ 
+This distribution bundles a minimal set of GraphViz files and may install them
+ if needed in the local temporary directory.
+(see https://plantuml.com/graphviz-dot )
+ 
+Icons provided by OpenIconic :  https://useiconic.com/open
+Archimate sprites provided by Archi :  http://www.archimatetool.com
+Stdlib AWS provided by https://github.com/milo-minderbinder/AWS-PlantUML
+Stdlib Icons provided https://github.com/tupadr3/plantuml-icon-font-sprites
+ASCIIMathML (c) Peter Jipsen http://www.chapman.edu/~jipsen
+ASCIIMathML (c) David Lippman http://www.pierce.ctc.edu/dlippman
+CafeUndZopfli ported by Eugene Klyuchnikov https://github.com/eustas/CafeUndZopfli
+Brotli (c) by the Brotli Authors https://github.com/google/brotli
+Themes (c) by Brett Schwarz https://github.com/bschwarz/puml-themes
+Twemoji (c) by Twitter at https://twemoji.twitter.com/
+
+2. ditaa (packages org.stathissideris.*), as its source files state
+-------------------------------------------------------------------
+
+ditaa - Diagrams Through Ascii Art
+
+Copyright (C) 2004-2011 Efstathios Sideris
+
+ditaa is free software: you can redistribute it and/or modify
+it under the terms of the GNU Lesser General Public License as
+published by the Free Software Foundation, either version 3 of
+the License, or (at your option) any later version.
+
+ditaa is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Lesser General Public License for more details.
+
+You should have received a copy of the GNU Lesser General Public
+License along with ditaa.  If not, see <http://www.gnu.org/licenses/>.
+
+3. Smetana (packages gen.*, h.*, smetana.*), as its source files state (here gen/lib/dotgen/position__c.java)
+------------------------------------------------------------------------------------------------------------
+
+This file is part of Smetana.
+Smetana is a partial translation of Graphviz/Dot sources from C to Java.
+
+(C) Copyright 2009-2022, Arnaud Roques
+
+This translation is distributed under the same License as the original C program:
+
+*************************************************************************
+Copyright (c) 2011 AT&T Intellectual Property
+All rights reserved. This program and the accompanying materials
+are made available under the terms of the Eclipse Public License v1.0
+which accompanies this distribution, and is available at
+http://www.eclipse.org/legal/epl-v10.html
+
+Contributors: See CVS logs. Details at http://www.graphviz.org/
+*************************************************************************
+
+THE ACCOMPANYING PROGRAM IS PROVIDED UNDER THE TERMS OF THIS ECLIPSE PUBLIC
+LICENSE ("AGREEMENT"). [Eclipse Public License - v 1.0]
+
+ANY USE, REPRODUCTION OR DISTRIBUTION OF THE PROGRAM CONSTITUTES
+RECIPIENT'S ACCEPTANCE OF THIS AGREEMENT.
+
+
+4. expat 2.1.0 (expat.dll inside the bundled Graphviz), as its COPYING file states
+---------------------------------------------------------------------------------
+
+Copyright (c) 1998, 1999, 2000 Thai Open Source Software Center Ltd
+                               and Clark Cooper
+Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006 Expat maintainers.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

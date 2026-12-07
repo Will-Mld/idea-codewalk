@@ -1,0 +1,8 @@
+# Copy to build.local.sh (git-ignored) and set this machine's paths for build.sh (WSL).
+JDK="/usr/lib/jvm/java-21-openjdk-amd64"                         # a Linux JDK 21+ for the core checks
+IDE="/mnt/c/Program Files/JetBrains/IntelliJ IDEA"                 # IDEA 2026.2 (build 262) or newer, as seen from WSL
+IDEW='C:\Program Files\JetBrains\IntelliJ IDEA'                    # the same folder, as Windows sees it
+STAGEW='C:\Users\<you>\AppData\Local\Temp\codewalk-build'          # a folder for this build only: deleted at each build
+# WJ="/path/to/wrapper.sh"                                         # optional: runs Windows commands in a capped job
+# DIST="$HOME/codewalk-dist"                                       # optional: where the ZIP goes (default build/sh/dist)
+# CODEWALK_REPO="/path/to/arahet"                                  # optional: Codewalk's source (default: the codewalk/ submodule)

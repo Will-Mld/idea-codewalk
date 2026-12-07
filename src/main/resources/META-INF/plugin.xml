@@ -1,0 +1,63 @@
+<idea-plugin>
+  <id>dev.arahet.codewalk</id>
+  <name>Codewalk</name>
+  <version>0.1.0</version>
+  <vendor url="https://github.com/Will-Mld/idea-codewalk">William Molodchenko</vendor>
+  <description><![CDATA[
+<p><b>Narrated, step-by-step code walks inside the IDE.</b> A walk is a guided tour of a project's code: short spoken
+phrases, each pointing at the lines it talks about, organised in chapters and topics, with diagrams.</p>
+<p>As a walk plays, the editor opens and highlights the code being narrated, without taking focus while you type. A
+floating, semi-transparent window shows the matching part of a diagram. Click a box in the diagram to open its code.</p>
+<ul>
+  <li>Play, pause and move by phrase, topic or chapter; a contents tree; speed and voice.</li>
+  <li>Ask a question at any moment. A quick answer comes from the Codex CLI or Claude Code; <i>Go deeper</i> sends it
+      to a longer-running session you choose.</li>
+  <li><b>＋ New walk</b>: the Codex CLI or Claude Code writes a walk of the open project from a built-in prompt, or from
+      your own prompts in <code>.codewalk/prompts/</code>.</li>
+  <li>Settings import and export: copy your setup to another machine (program paths that don't exist there are
+      detected again).</li>
+</ul>
+<p><b>Requirements:</b> Python 3.10 or newer. Optional: an Azure Speech key for narration (the free F0 tier works;
+without a key, walks play as captions); the Codex CLI or Claude Code for answers and new walks. New walks' diagrams
+are drawn by PlantUML, which comes with the plugin (the PlantUML project's own MIT-edition release, with parts under
+the LGPL and the Eclipse Public License; see the third-party notices). Tested on Windows; the walk player also runs
+on Linux; macOS is not tested yet.</p>
+<p><b>Privacy:</b> nothing leaves your computer until you allow it. Narration sends phrase texts, and the answers it
+reads aloud, to Azure Speech; questions with the code lines they point at, and new walks, go to OpenAI or Anthropic
+through their CLI, under your own account. No telemetry. See the <a href="https://github.com/Will-Mld/idea-codewalk/blob/main/PRIVACY.md">privacy notice</a>,
+also included with the plugin.</p>
+<p><b>Licence:</b> the plugin is free to use for any purpose, commercial included. Its source code is
+source-available under the same terms as Codewalk (PolyForm Strict 1.0.0 with an additional permission, noncommercial).
+See the licence and privacy notice included with the plugin.</p>
+<p><a href="https://github.com/Will-Mld/idea-codewalk/blob/main/README.md">Guide</a> ·
+<a href="https://github.com/Will-Mld/idea-codewalk">Source</a> ·
+<a href="https://github.com/Will-Mld/idea-codewalk/blob/main/THIRD-PARTY-NOTICES.md">Third-party notices</a></p>
+  ]]></description>
+  <change-notes><![CDATA[
+<p><b>0.1.0</b>: first release. Walk player in a tool window, editor following, floating diagram with click-to-code,
+contents tree, quick answers and Go deeper, new walks from prompts, settings import/export, consent before any data
+leaves the computer.</p>
+  ]]></change-notes>
+  <idea-version since-build="262"/>
+  <depends>com.intellij.modules.platform</depends>
+  <!-- 2026.2+: JCEF is the bundled "Web Browser (JCEF)" plugin and must be declared explicitly -->
+  <depends>com.intellij.modules.jcef</depends>
+  <depends optional="true" config-file="codewalk-mcp.xml">com.intellij.mcpServer</depends>
+  <actions>
+    <action id="Codewalk.StopAndDiscuss" class="dev.arahet.idea.StopDiscussAction" text="Codewalk: Stop and Discuss"
+            description="Pause the walk and send a note to its author (D in the Codewalk panel)"/>
+  </actions>
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="Codewalk" anchor="right" icon="/icons/codewalkToolWindow.svg"
+                factoryClass="dev.arahet.idea.CodewalkToolWindowFactory"/>
+    <notificationGroup id="Codewalk" displayType="BALLOON"/>
+    <applicationService serviceImplementation="dev.arahet.idea.CodewalkSettings"/>
+    <projectService serviceImplementation="dev.arahet.idea.CodewalkProjectSettings"/>
+    <projectConfigurable parentId="tools" instance="dev.arahet.idea.CodewalkConfigurable"
+                         id="dev.arahet.codewalk.settings" displayName="Codewalk"/>
+    <postStartupActivity implementation="dev.arahet.idea.CodewalkStartup"/>
+  </extensions>
+  <applicationListeners>
+    <listener class="dev.arahet.idea.CodewalkInstallListener" topic="com.intellij.ide.plugins.DynamicPluginListener"/>
+  </applicationListeners>
+</idea-plugin>

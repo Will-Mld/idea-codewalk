@@ -1,0 +1,26 @@
+@startuml
+title Settings › Tools › Codewalk
+skinparam shadowing false
+skinparam defaultFontSize 13
+skinparam rectangle {
+  RoundCorner 8
+  BackgroundColor #FAFAFA
+}
+rectangle "Codewalk settings" as settings {
+  rectangle "[ Import… ]    [ Export… ]    [ Reset to defaults ]" as file
+  rectangle "Runtime\nPython:  [ …\\python.exe ]      [ Detect Python, Claude and Codex ]\nPlayer ports (from-to):  [ … ]" as runtime
+  rectangle "Voice\n[x]  Narrate with Azure Speech (off = captions only)\nAzure Speech key:  [ •••••• ]     Region:  [ … ]     …or a key file" as voice
+  rectangle "Quick answers\nAnswer with:  [ Codex  v ]\nClaude CLI  ·  Claude model  ·  Codex CLI  ·  Codex model / effort" as quick
+  rectangle "T2 session for this project\nT2 via:  [ …  v ]      Session id or thread name:  [ … ]\nModel / effort  ·  Claude session in WSL distro" as t2
+  rectangle "Walk generation\nGenerate with:  [ …  v ]      Model / effort      Your prompts folder" as gen
+  rectangle "[  ]  Allow control through IDEA's MCP server" as mcp
+}
+rectangle "IDEA's Settings dialog:     [ OK ]     [ Cancel ]     [ Apply ]" as apply
+file -[hidden]down-> runtime
+runtime -[hidden]down-> voice
+voice -[hidden]down-> quick
+quick -[hidden]down-> t2
+t2 -[hidden]down-> gen
+gen -[hidden]down-> mcp
+mcp -[hidden]down-> apply
+@enduml

@@ -1,0 +1,6 @@
+<!-- Codewalk tools in IDEA's MCP server; loaded only when the MCP Server plugin is present. -->
+<idea-plugin>
+  <extensions defaultExtensionNs="com.intellij.mcpServer">
+    <mcpToolsProvider implementation="dev.arahet.idea.CodewalkMcpTools"/>
+  </extensions>
+</idea-plugin>

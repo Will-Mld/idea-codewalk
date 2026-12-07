@@ -1,0 +1,240 @@
+{
+  "about": "A quick-start chapter on the Codewalk panel and its settings, inserted by assemble_starter.py into the starter kit's copy of the codewalk-design walk only (the repository's walk also plays in the browser, which has neither). Phrases point at parts of two wireframes in assets/; keep both in step with CodewalkPanel.java and CodewalkConfigurable.java.",
+  "after": "x1",
+  "diagrams": {
+    "q1-panel": {
+      "title": "The Codewalk panel",
+      "source": "assets/q1-panel.puml",
+      "svg": "assets/svg/q1-panel.svg"
+    },
+    "q2-settings": {
+      "title": "Codewalk settings",
+      "source": "assets/q2-settings.puml",
+      "svg": "assets/svg/q2-settings.svg"
+    }
+  },
+  "chapter": {
+    "id": "q1",
+    "title": "Quick start: the panel and its settings",
+    "items": [
+      {
+        "id": "q1.i1",
+        "title": "The panel",
+        "phrases": [
+          {
+            "id": "q.p1",
+            "text": "Before the inside of codewalk, a quick tour of the panel you are using right now. Everything a walk needs is in this one tool window.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "panel"
+            ]
+          },
+          {
+            "id": "q.p2",
+            "text": "At the top, pick a walk from the list and press Start. The plus button lets Codex or Claude Code write a new walk for this project, and the round arrow looks for walks again.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "walkrow"
+            ]
+          },
+          {
+            "id": "q.p3",
+            "text": "Below it, the status line says what the player is doing. Then come the chapter, the phrase number, and the caption: the words being spoken.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "status",
+              "phrasetext"
+            ]
+          },
+          {
+            "id": "q.p4",
+            "text": "The middle button plays and pauses. The arrows on either side step back or forward by phrase, by topic and by chapter. At the end of a chapter the walk waits, and Continue goes on.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "nav"
+            ]
+          },
+          {
+            "id": "q.p5",
+            "text": "Discuss pauses the walk so you can leave a note on this phrase for the walk's next revision; the D key does the same. Speed and Voice change how it is read.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "discuss"
+            ]
+          },
+          {
+            "id": "q.p6",
+            "text": "With Follow in editor on, the editor opens the code each phrase talks about and highlights its lines. While you are typing it waits, and jumps once you stop; Go to phrase jumps at once.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "toggles"
+            ]
+          },
+          {
+            "id": "q.p7",
+            "text": "Diagram window shows a floating drawing like this one. The part being talked about is highlighted, and clicking a box in a code diagram opens its code.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "toggles"
+            ]
+          },
+          {
+            "id": "q.p8",
+            "text": "Type a question into Ask at any moment. A quick answer comes from Codex or Claude Code in a few seconds, with the current phrase and its lines as context, and it is read aloud. Stop answer cuts it short.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "ask"
+            ]
+          },
+          {
+            "id": "q.p9",
+            "text": "Answers collect in the Q and A tab. Go deeper, under an answer, hands the question to a longer-running session you chose for this project. The Contents tab lists the chapters and topics; double-click one to jump there.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "tabs"
+            ]
+          },
+          {
+            "id": "q.p10",
+            "text": "The title bar holds four icons: Get Started, which brings back the welcome card, Open Sample Walk, Attach to a player started outside the IDE, and the gear for settings.",
+            "diagram": "q1-panel",
+            "diagramComponents": [
+              "titlebar"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "q1.i2",
+        "title": "Settings",
+        "phrases": [
+          {
+            "id": "q.p11",
+            "text": "The gear opens Settings, Tools, Codewalk: one page, in sections from top to bottom.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "settings"
+            ]
+          },
+          {
+            "id": "q.p12",
+            "text": "Runtime: the Python that runs the walk player. Detect finds Python, Claude Code and Codex for you.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "runtime"
+            ]
+          },
+          {
+            "id": "q.p13",
+            "text": "Voice: narration uses Azure Speech with your own key, kept in IDEA's password store. Without a key, walks play as captions.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "voice"
+            ]
+          },
+          {
+            "id": "q.p14",
+            "text": "Quick answers: choose Codex or Claude Code, where it is installed, and the model. Each question is one read-only turn.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "quick"
+            ]
+          },
+          {
+            "id": "q.p15",
+            "text": "T2 session: the longer-running session that Go deeper asks, set for each project. A Codex thread gets the question as a turn; a Claude session answers in a forked copy, so the session itself never changes.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "t2"
+            ]
+          },
+          {
+            "id": "q.p16",
+            "text": "Walk generation: which tool writes new walks, its model, and a folder for your own prompts.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "gen"
+            ]
+          },
+          {
+            "id": "q.p17",
+            "text": "At the bottom, you can allow agents and automated tests to drive this panel through IDEA's MCP server. It is off until you tick it, and it never grants a consent.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "mcp"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "q1.i3",
+        "title": "Setting it up, or importing a setup",
+        "phrases": [
+          {
+            "id": "q.p18",
+            "text": "To play a walk you need nothing more. Python is detected on first use, and without a voice key the walk plays as captions.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "runtime"
+            ]
+          },
+          {
+            "id": "q.p19",
+            "text": "For a voice, tick Narrate, paste your Azure Speech key and its region, and press Apply. The free F0 tier is enough. The next Start asks your consent once.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "voice",
+              "apply"
+            ]
+          },
+          {
+            "id": "q.p20",
+            "text": "For quick answers, press Detect to find Claude Code and Codex, then choose which one answers. It must already be signed in. Your first question asks your consent once.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "runtime",
+              "quick"
+            ]
+          },
+          {
+            "id": "q.p21",
+            "text": "For Go deeper, set the T2 session for this project: choose Claude or Codex and paste the session, a Claude Code session id or a Codex thread id or name. For a Claude session in WSL, also name its distro exactly.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "t2"
+            ]
+          },
+          {
+            "id": "q.p25",
+            "text": "Rather not do it by hand? The welcome card, behind the question mark in the panel's title bar, saves a setup script for Windows or copies a setup prompt for Codex or Claude Code. Both ask these same questions, install nothing, and write a settings file for you to import.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "file"
+            ]
+          },
+          {
+            "id": "q.p22",
+            "text": "Or bring a setup from another machine. There, press Apply, then Export, and choose whether the Azure key goes into the file. A file with the key must be kept private.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "file"
+            ]
+          },
+          {
+            "id": "q.p23",
+            "text": "Here, press Import and pick that file. Codewalk lists every change it would make and imports only when you agree. It is saved at once, program paths missing on this machine are detected again, and the T2 session is set for this project.",
+            "diagram": "q2-settings",
+            "diagramComponents": [
+              "file"
+            ]
+          },
+          {
+            "id": "q.p24",
+            "text": "Nothing leaves your computer until you agree, once for each destination. Now, the pieces that make the player work.",
+            "diagram": "q2-settings"
+          }
+        ]
+      }
+    ]
+  }
+}

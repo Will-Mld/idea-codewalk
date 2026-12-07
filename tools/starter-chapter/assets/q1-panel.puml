@@ -1,0 +1,28 @@
+@startuml
+title The Codewalk panel
+skinparam shadowing false
+skinparam defaultFontSize 13
+skinparam rectangle {
+  RoundCorner 8
+  BackgroundColor #FAFAFA
+}
+rectangle "Codewalk tool window" as panel {
+  rectangle "Title bar icons\n?  Get Started   ·   Open Sample Walk…   ·   Attach to a Running Player…   ·   ⚙  Settings" as titlebar
+  rectangle "Walk   [ codewalk: the design, walked through its own code   v ]\n＋  new walk        ↻  look again        [ Start ]" as walkrow
+  rectangle "Status line:  Started codewalk: the design · connected" as status
+  rectangle "Chapter title  ·  phrase 9 of 34\nCaption: the phrase being spoken, in large type,\nwrapped over a few lines" as phrasetext
+  rectangle "⏮    ◀◀    ◀      [ ▶  Play / Pause ]      ▶    ▶▶    ⏭        [ Continue ▶ ]\nback and forward by chapter, topic and phrase" as nav
+  rectangle "[ ✋ Discuss ]        Speed  [ 1  v ]        Voice  [ …  v ]" as discuss
+  rectangle "[x]  Follow in editor        [x]  Diagram window        [ Go to phrase ]" as toggles
+  rectangle "Ask  [ type a question at any moment …         ]   [ Ask ]   [ Stop answer ]" as ask
+  rectangle "Contents  |  Q&A\nContents: chapters and topics, double-click to jump\nQ&A: the answers, each with Go deeper" as tabs
+}
+titlebar -[hidden]down-> walkrow
+walkrow -[hidden]down-> status
+status -[hidden]down-> phrasetext
+phrasetext -[hidden]down-> nav
+nav -[hidden]down-> discuss
+discuss -[hidden]down-> toggles
+toggles -[hidden]down-> ask
+ask -[hidden]down-> tabs
+@enduml

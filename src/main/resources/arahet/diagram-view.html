@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Codewalk diagram</title>
+<style>
+/* Diagrams are drawn for paper, so the page is white; the window's
+   opacity slider still makes the whole window see-through. */
+html, body { margin: 0; width: 100%; height: 100%; background: #ffffff; overflow: hidden; }
+#viewport { position: absolute; inset: 0; overflow: hidden; background: #ffffff; cursor: grab; touch-action: none; user-select: none; }
+#viewport:has(svg) { cursor: grab; }
+#viewport.dragging { cursor: grabbing; }
+#viewport svg g[data-qualified-name] { cursor: pointer; }          /* click a part: open its code */
+/* unfilled frames (groups, packages) are clickable inside too; parts drawn on top of them still win */
+#viewport svg g[data-qualified-name] > :is(rect, path, polygon, ellipse):not(.cw-comp) { pointer-events: all; }
+#drawing { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+#drawing svg { display: block; }
+svg .cw-hl { fill: rgba(255, 207, 51, .6); stroke: #b27b00; stroke-width: 1.5; }
+svg .cw-hl-text { font-weight: 700; }
+svg rect.cw-comp { fill: rgba(37, 99, 235, .10); stroke: #2563eb; stroke-width: 3; pointer-events: none; }   /* named component */
+svg .cw-comp-line { stroke: #2563eb !important; stroke-width: 2.5 !important; }                         /* its lifeline */
+</style>
+</head>
+<body>
+<div id="viewport" role="img" aria-label="Codewalk diagram"><div id="drawing"></div></div>
+<script>
+(() => {
+"use strict";
+
+// PlantUML highlighting from the archived Codewalk page.
+function sanitizeSvg(text) {
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== 'svg') throw new Error('not an SVG');
+  [svg, ...svg.querySelectorAll('*')].forEach(el => {
+    const name = el.localName.toLowerCase();
+    if (['script', 'foreignobject', 'set'].includes(name) || name.startsWith('animate')) { el.remove(); return; }
+    for (const a of [...el.attributes]) {
+      const name = a.localName.toLowerCase();
+      if (name.startsWith('on') || (/href$/i.test(a.name) && !a.value.startsWith('#'))) el.removeAttribute(a.name);
+    }
+  });
+  return svg;
+}
+
+function naturalSize(svg) {
+  // the viewBox keeps the drawing's own size; width/height change when the SVG is scaled for the card
+  const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+  const w = vb[2] || parseFloat(svg.getAttribute('width')) || 800;
+  const h = vb[3] || parseFloat(svg.getAttribute('height')) || 600;
+  return {w, h};
+}
+
+function clearHighlights(root) {
+  root.querySelectorAll('.cw-hl').forEach(n => n.remove());
+  root.querySelectorAll('.cw-hl-text').forEach(n => n.classList.remove('cw-hl-text'));
+  root.querySelectorAll('rect.cw-comp').forEach(n => n.remove());
+  root.querySelectorAll('.cw-comp-line').forEach(n => n.classList.remove('cw-comp-line'));
+}
+function highlight(root, focus) {
+  clearHighlights(root);
+  const texts = [...root.querySelectorAll('text')];
+  let found = 0, first = null;
+  for (const f of focus || []) {
+    let hit = false;
+    for (const t of texts) {
+      if (!(t.textContent || '').includes(f)) continue;
+      const b = t.getBBox();
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('class', 'cw-hl');
+      r.setAttribute('x', b.x - 4); r.setAttribute('y', b.y - 2);
+      r.setAttribute('width', b.width + 8); r.setAttribute('height', b.height + 4); r.setAttribute('rx', 3);
+      t.parentNode.insertBefore(r, t);
+      t.classList.add('cw-hl-text');
+      if (!first) first = r;
+      hit = true;
+    }
+    if (hit) found++;
+  }
+  return {found, first};
+}
+
+const SHAPES = new Set(['rect', 'path', 'polygon', 'ellipse', 'circle']);
+function highlightComponents(root, names) {
+  const groups = [...root.querySelectorAll('g[data-qualified-name]')];
+  let found = 0, first = null;
+  for (const n of names || []) {
+    let hit = false;
+    for (const g of groups) {
+      if (g.getAttribute('data-qualified-name') !== n) continue;
+      if (g.classList.contains('participant-lifeline')) {
+        g.querySelectorAll('line').forEach(l => l.classList.add('cw-comp-line'));
+        continue;
+      }
+      const shapes = [...g.children].filter(e => SHAPES.has(e.localName) && !e.classList.contains('cw-comp'));
+      if (!shapes.length) continue;
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      for (const sh of shapes) {
+        const b = sh.getBBox();
+        x1 = Math.min(x1, b.x); y1 = Math.min(y1, b.y); x2 = Math.max(x2, b.x + b.width); y2 = Math.max(y2, b.y + b.height);
+      }
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      r.setAttribute('class', 'cw-comp');
+      r.setAttribute('x', x1 - 4); r.setAttribute('y', y1 - 4);
+      r.setAttribute('width', x2 - x1 + 8); r.setAttribute('height', y2 - y1 + 8); r.setAttribute('rx', 6);
+      g.appendChild(r);
+      if (!first) first = r;
+      hit = true;
+    }
+    if (hit) found++;
+  }
+  return {found, first};
+}
+
+const viewport = document.getElementById("viewport");
+const drawing = document.getElementById("drawing");
+let diagram = null;
+let scale = 1;
+let left = 0;
+let top = 0;
+let mode = "focus";
+let drag = null;
+
+function setView(zoom, x, y, free = false) {
+  const width = diagram.w * zoom;
+  const height = diagram.h * zoom;
+  const w = viewport.clientWidth;
+  const h = viewport.clientHeight;
+  if (free) {
+    // a diagram smaller than the window was always re-centred. Dragging and wheel
+    // zoom now move it freely; at least 40 px of it stays in view.
+    const keep = 40;
+    left = Math.min(w - keep, Math.max(keep - width, x));
+    top = Math.min(h - keep, Math.max(keep - height, y));
+  } else {
+    left = width <= w ? (w - width) / 2 : Math.max(w - width, Math.min(0, x));
+    top = height <= h ? (h - height) / 2 : Math.max(h - height, Math.min(0, y));
+  }
+  scale = zoom;
+  drawing.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+}
+
+function fitScale() {
+  const w = Math.max(1, viewport.clientWidth - 4);
+  const h = Math.max(1, viewport.clientHeight - 4);
+  return Math.min(1, w / diagram.w, h / diagram.h);
+}
+
+function frame() {
+  if (!diagram) return;
+  if (mode === "manual") {
+    setView(scale, left, top, true);
+    return;
+  }
+  const svg = diagram.svg;
+  const W = viewport.clientWidth;
+  const H = viewport.clientHeight;
+  if (mode === "fit" || !svg.querySelector("rect.cw-hl, rect.cw-comp")) {
+    setView(fitScale(), 0, 0);
+    return;
+  }
+
+  const sr = svg.getBoundingClientRect();
+  const mark = el => {
+    const r = el.getBoundingClientRect();
+    return {
+      x1: (r.left - sr.left) / scale, x2: (r.right - sr.left) / scale,
+      y1: (r.top - sr.top) / scale, y2: (r.bottom - sr.top) / scale,
+      tail: el.parentElement.classList.contains("participant-tail"),
+      column: el.parentElement.classList.contains("participant"),
+    };
+  };
+  const texts = [...svg.querySelectorAll("rect.cw-hl")].map(mark);
+  const components = [...svg.querySelectorAll("rect.cw-comp")].map(mark);
+  const marks = [...texts, ...components];
+  // The sequence tail repeats the participant's head. Leave it out of the focus zoom.
+  const heads = marks.filter(m => !m.tail);
+  const zoomMarks = heads.length ? heads : marks;
+  const low = (items, key) => Math.min(...items.map(item => item[key]));
+  const high = (items, key) => Math.max(...items.map(item => item[key]));
+  const span = (items, a, b) => high(items, b) - low(items, a);
+  const center = (items, a, b) => (low(items, a) + high(items, b)) / 2;
+  const pad = 36;
+  const base = Math.min(1, Math.max(0.55, (W - 2) / diagram.w));
+  const maxFocus = Math.min((W - 4) / (span(zoomMarks, "x1", "x2") + 2 * pad),
+                            (H - 4) / (span(zoomMarks, "y1", "y2") + 2 * pad));
+  const zoom = Math.max(base, Math.min(1.5, maxFocus));
+  const first = marks[0];
+  const x = center(span(marks, "x1", "x2") * zoom <= W ? marks : [first], "x1", "x2");
+  const boxes = components.filter(item => !item.column);
+  const vertical = texts.length ? texts : boxes.length ? boxes : components;
+  const down = heads.length && span(heads, "y1", "y2") * zoom <= H ? heads
+    : span(vertical, "y1", "y2") * zoom <= H ? vertical : [vertical[0]];
+  const y = center(down, "y1", "y2");
+  setView(zoom, W / 2 - x * zoom, H / 2 - y * zoom);
+}
+
+window.cwShow = ({svg: markup, components = [], focus = [], title = ""} = {}) => {
+  if (!markup) {
+    diagram = null;
+    drawing.replaceChildren();
+    document.title = "Codewalk diagram";
+    viewport.setAttribute("aria-label", document.title);
+    return;
+  }
+  if (typeof markup !== "string") throw new TypeError("cwShow expects SVG markup.");
+  const svg = sanitizeSvg(markup);
+  const {w, h} = naturalSize(svg);
+  if (!svg.hasAttribute("viewBox")) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svg.removeAttribute("style"); // SVG exports set an opaque white root background.
+  svg.setAttribute("width", w);
+  svg.setAttribute("height", h);
+  drawing.replaceChildren(svg);
+  diagram = {svg, w, h};
+  document.title = title || "Codewalk diagram";
+  viewport.setAttribute("aria-label", document.title);
+  setView(1, 0, 0); // Mark bounds are measured after the SVG attaches to the document.
+  highlight(svg, focus);
+  highlightComponents(svg, components);
+  mode = "focus";
+  frame();
+};
+
+window.cwFit = () => {
+  mode = "fit";
+  frame();
+};
+
+viewport.addEventListener("wheel", event => {
+  if (!diagram) return;
+  event.preventDefault();
+  const rect = viewport.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+  const zoom = Math.min(5, Math.max(fitScale() / 2, scale * Math.exp(-event.deltaY * units * 0.0015)));
+  const ratio = zoom / scale;
+  mode = "manual";
+  setView(zoom, x - (x - left) * ratio, y - (y - top) * ratio, true);
+}, {passive: false});
+
+viewport.addEventListener("pointerdown", event => {
+  if (!diagram || event.button !== 0 || drag) return;
+  drag = {id: event.pointerId, x: event.clientX, y: event.clientY, left, top};
+  viewport.setPointerCapture(event.pointerId);
+  viewport.classList.add("dragging");
+});
+viewport.addEventListener("pointermove", event => {
+  if (!diagram || drag?.id !== event.pointerId) return;
+  const dx = event.clientX - drag.x;
+  const dy = event.clientY - drag.y;
+  if (!dx && !dy) return;
+  mode = "manual";
+  setView(scale, drag.left + dx, drag.top + dy, true);
+});
+// A click (press and release without dragging) on a diagram part asks the IDE to open its code.
+viewport.addEventListener("pointerup", event => {
+  if (!diagram || drag?.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) return;
+  const hit = document.elementFromPoint(event.clientX, event.clientY);
+  const part = hit && hit.closest ? hit.closest("g[data-qualified-name]") : null;
+  const now = Date.now();
+  if (now - lastClick < 400) return;                 // a double-click (fit) is not two part clicks
+  lastClick = now;
+  if (part && typeof window.cwClick === "function") window.cwClick(part.getAttribute("data-qualified-name"));
+});
+let lastClick = 0;
+viewport.addEventListener("pointercancel", () => {   // e.g. the window lost the pointer mid-drag
+  drag = null;
+  viewport.classList.remove("dragging");
+});
+viewport.addEventListener("lostpointercapture", () => {
+  drag = null;
+  viewport.classList.remove("dragging");
+});
+viewport.addEventListener("dblclick", window.cwFit);
+new ResizeObserver(frame).observe(viewport);
+})();
+</script>
+</body>
+</html>

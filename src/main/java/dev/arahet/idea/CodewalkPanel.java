@@ -1,0 +1,1290 @@
+package dev.arahet.idea;
+
+import com.google.gson.JsonObject;
+import com.intellij.ide.util.PropertiesComponent;
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.components.JBScrollPane;
+import com.intellij.ui.jcef.JBCefApp;
+import com.intellij.ui.jcef.JBCefBrowser;
+import dev.arahet.idea.core.PathResolver;
+import dev.arahet.idea.core.PlayerClient;
+import dev.arahet.idea.core.PlayerEvent;
+import dev.arahet.idea.core.WalkCatalog;
+import dev.arahet.idea.core.WalkIndex;
+
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JEditorPane;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.Timer;
+import javax.swing.KeyStroke;
+import javax.swing.AbstractAction;
+import java.awt.KeyboardFocusManager;
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * The native "Codewalk" panel (full controls in the right panel, a floating
+ * semi-transparent diagram window, project-owned walks). The Codewalk page runs hidden (1×1 JCEF) only to play the
+ * narration and spoken answers. The player is started for a walk of the open project through the launcher, or
+ * attached to on a port. Talks only to 127.0.0.1. EDT only, except the marked background tasks.
+ */
+final class CodewalkPanel extends JPanel implements Disposable {
+    static final com.intellij.openapi.util.Key<CodewalkPanel> KEY = com.intellij.openapi.util.Key.create("codewalk.panel");
+    private int lastIndex = -1, lastTotal = -1;
+    private String lastChapter;
+    // MCP (CodewalkMcpTools; review MCP-01): a start in progress; a connection made by an MCP call (its automatic answers
+    // never open a dialog); questions asked through MCP, matched to the ticket the tool returned (never a dialog either)
+    private boolean starting, attaching, mcpConnection, mcpQuietCall;
+    /** The current Start/Attach operation (re-review r3): a callback whose number is no longer current was cancelled. */
+    private long lifecycleOp;
+    /** The walk file Start launched (null after Attach): loadWalk prefers it to a lookup by id. */
+    private Path walkFile;
+    private int mcpTicketSeq;
+    /** An MCP ask is sent with source "idea-mcp:<this panel's nonce>:<ticket>"; the player keeps it in the question (re-review r2). */
+    private final String mcpNonce = Long.toHexString(new java.security.SecureRandom().nextLong() & 0xffffffffffffL);
+    private String currentDiagramUrl;
+    private static final String KEY_PORT = "arahet.codewalk.port", KEY_FOLLOW = "arahet.codewalk.follow",
+            KEY_DIAGRAM = "arahet.codewalk.diagram", KEY_CONNECTED = "arahet.codewalk.connectedBefore",
+            KEY_WALK = "arahet.codewalk.walk", KEY_MODE = "arahet.codewalk.mode";   // mode: attach | start
+    private static final String DEFAULT_PORT = "60862";
+    private static final String[] SPEEDS = {"0.75", "1", "1.25", "1.5", "2"};
+    private static final String[] VOICES = {"en-US-AndrewNeural", "en-US-AvaNeural", "en-GB-RyanNeural"};   // replaced by outline.voices
+
+    private final Project project;
+    private final PropertiesComponent props;
+    private final EditorFollower follower;
+    private final DiagramWindow diagramWindow;
+    private final String root;                                     // always the open project
+
+    private final JComboBox<WalkCatalog.Entry> walks = new JComboBox<>();
+    private final JButton startStop = new JButton("Start");
+    private final JTextField portField = new JTextField(5);
+    private final JLabel status = new JLabel("Pick a walk and press Start");
+    private final JLabel chapter = new JLabel(" ");
+    private final JLabel position = new JLabel(" ");
+    private final JTextArea caption = new JTextArea(5, 24);
+    private final JButton play = new JButton("▶");
+    private final JButton cont = new JButton("Continue ▶");
+    private final JButton go = new JButton("Go to phrase");
+    private final JCheckBox follow = new JCheckBox("Follow in editor", true);
+    private final JCheckBox diagram = new JCheckBox("Diagram window", true);
+    private final JComboBox<String> speed = new JComboBox<>(SPEEDS);
+    private final JComboBox<String> voice = new JComboBox<>(VOICES);
+    private final JTextField ask = new JTextField();
+    private final JEditorPane qa = new JEditorPane("text/html", "");
+    private final JPanel audioHolder = new JPanel(new BorderLayout());
+    private final javax.swing.tree.DefaultMutableTreeNode tocRoot = new javax.swing.tree.DefaultMutableTreeNode("Contents");
+    private final javax.swing.JTree toc = new javax.swing.JTree(tocRoot);
+    private final Map<String, javax.swing.tree.TreePath> tocPaths = new HashMap<>();
+    private final JPanel center = new JPanel(new java.awt.CardLayout());   // the welcome card, or Contents / Q&A
+    private WelcomeCard welcome;
+    private boolean welcomeShown;
+    private int failures;                                          // consecutive connection failures (auto-attach gives up)
+    private boolean autoAttached;
+    private final Timer idleTimer;
+
+    private PlayerClient client;
+    private JBCefBrowser audio;
+    private String playerStatus;
+    private long connectionGeneration, phraseSeq;
+    private boolean disposed, updatingCombos;
+    private String currentPhraseId, lastFollowedId, walkLoading, walkMissing, lastDiagramKey;
+    private WalkIndex walk;
+    private dev.arahet.idea.core.NativePlayer.Running running;     // the player this panel started (null if attached)
+    private final Map<String, String> qaNote = new HashMap<>();     // qid -> "answering…" / "failed: …"
+    private final Map<String, Long> answeringSince = new HashMap<>(); // qid -> start (nanoTime), for the seconds counter
+    /** Shows the seconds while an answer is on its way. */
+    private final Timer answerClock = new Timer(1000, e -> { if (answeringSince.isEmpty()) ((Timer) e.getSource()).stop(); else renderQa(true); });
+    private final java.util.Set<String> answering = new java.util.HashSet<>();
+    private final java.util.Set<String> attempted = new java.util.HashSet<>();   // quick answers tried on this connection
+    private final java.util.Set<String> declined = new java.util.HashSet<>();    // "Not now" this session: no dialog on reconnect
+    private PlayerEvent.Phrase lastShownPhrase;                                   // for the diagram toggle
+    private final List<java.util.concurrent.Future<?>> tasks = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private volatile java.util.concurrent.Future<?> primingTask;   // the Codex priming run: ended when the project closes
+    private final Map<String, String> svgCache = new HashMap<>();
+    private final Map<String, JsonObject> questions = new LinkedHashMap<>();
+
+    CodewalkPanel(Project project) {
+        super(new BorderLayout());
+        this.project = project;
+        for (JLabel l : List.of(status, chapter, position)) l.putClientProperty("html.disable", Boolean.TRUE);   // walk text stays plain
+        this.props = PropertiesComponent.getInstance(project);
+        this.root = PathResolver.root(null, project.getBasePath(), SystemInfo.isWindows);
+        if (dev.arahet.idea.core.ProcessEnv.path == null)                 // macOS: CLIs need the login shell's PATH
+            ApplicationManager.getApplication().executeOnPooledThread(() -> dev.arahet.idea.core.ProcessEnv.path = CodewalkSettings.shellPath());
+        this.follower = new EditorFollower(project);
+        Disposer.register(this, follower);
+        this.diagramWindow = new DiagramWindow(project, () -> { diagram.setSelected(false); props.setValue(KEY_DIAGRAM, false, true); }, cmd -> send(cmd, null));
+        Disposer.register(this, diagramWindow);
+        diagramWindow.setOnPartClick(this::openPartCode);
+
+        // walk bar
+        JButton refresh = small("↻", "Look for walks in this project again", this::loadCatalog);
+        startStop.addActionListener(e -> { if (running != null) stopPlayer(); else startPlayer(); });
+        portField.setText(props.getValue(KEY_PORT, DEFAULT_PORT));
+        JButton attach = new JButton("Attach");
+        attach.setToolTipText("Connect to a player that is already running on this port");
+        attach.addActionListener(e -> { props.setValue(KEY_MODE, "attach"); attach(); });
+        JPanel walkRow = new JPanel(new BorderLayout(4, 0));          // the combo shrinks; Start always stays visible
+        walkRow.add(new JLabel(" Walk"), BorderLayout.WEST);
+        walkRow.add(walks, BorderLayout.CENTER);
+        JButton newWalk = small("＋", "New walk: let Codex or Claude write a walk for this project from a prompt…", () ->
+                GenerateWalk.open(project, root, engineDir(), file -> { if (file != null && !disposed) { props.setValue(KEY_WALK, file.toString()); loadCatalog(); } }));
+        walkRow.add(row(newWalk, refresh, startStop), BorderLayout.EAST);
+        walks.setPrototypeDisplayValue(null);
+        walks.setMinimumSize(new Dimension(80, walks.getPreferredSize().height));
+        // Attach is not needed in the panel; it stays as a title action for players started elsewhere
+
+        // header and caption
+        chapter.setFont(chapter.getFont().deriveFont(Font.BOLD));
+        caption.setLineWrap(true); caption.setWrapStyleWord(true); caption.setEditable(false);
+        caption.setFont(caption.getFont().deriveFont(caption.getFont().getSize2D() + 3f));
+        caption.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+
+        // controls
+        play.addActionListener(e -> send(isPlaying() ? "pause" : "play", null));
+        cont.addActionListener(e -> send("continue", null));
+        cont.setVisible(false);
+        compact(play); compact(cont);
+        JPanel nav1 = row(button("⏮", "prev-chapter", "Previous chapter"), button("◀◀", "prev-item", "Previous topic"), button("◀", "prev", "Previous phrase"), play,
+                button("▶", "next", "Next phrase"), button("▶▶", "next-item", "Next topic"), button("⏭", "next-chapter", "Next chapter"), cont);
+        JButton discuss = small("✋ Discuss", "Stop & discuss", null);
+        discuss.addActionListener(e -> stopAndDiscuss());
+        speed.setSelectedItem("1");
+        speed.addActionListener(e -> { if (!updatingCombos) { JsonObject a = new JsonObject(); a.addProperty("value", Double.parseDouble((String) speed.getSelectedItem())); send("speed", a); } });
+        voice.addActionListener(e -> { if (!updatingCombos) { JsonObject a = new JsonObject(); a.addProperty("value", (String) voice.getSelectedItem()); send("voice", a); } });
+        JPanel nav3 = row(discuss, new JLabel("Speed"), speed, new JLabel("Voice"), voice);
+        for (JComponent c : new JComponent[]{speed, voice}) c.setFont(c.getFont().deriveFont(c.getFont().getSize2D() - 1f));
+
+        // toggles
+        follow.setSelected(props.getBoolean(KEY_FOLLOW, true));
+        follow.addActionListener(e -> {
+            props.setValue(KEY_FOLLOW, follow.isSelected(), true);
+            if (!follow.isSelected()) { follower.reset(); go.setVisible(false); }
+        });
+        diagram.setSelected(props.getBoolean(KEY_DIAGRAM, true));
+        diagram.addActionListener(e -> diagramToggled());
+        go.setVisible(false);
+        go.addActionListener(e -> { if (follow.isSelected()) follower.jumpPending(); go.setVisible(follower.hasPending()); });
+        JPanel toggles = row(follow, diagram, go);
+
+        // ask
+        JButton askButton = new JButton("Ask");
+        askButton.addActionListener(e -> sendQuestion());
+        ask.addActionListener(e -> sendQuestion());
+        JButton stopAnswer = new JButton("Stop answer");
+        stopAnswer.addActionListener(e -> send("stop-answer", null));
+        JPanel askRow = new JPanel(new BorderLayout(4, 0));
+        askRow.add(new JLabel("Ask"), BorderLayout.WEST); askRow.add(ask, BorderLayout.CENTER);
+        askRow.add(row(askButton, stopAnswer), BorderLayout.EAST);
+        qa.setEditable(false);
+        qa.addHyperlinkListener(e -> {
+            if (e.getEventType() != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED || e.getDescription() == null) return;
+            if (e.getDescription().startsWith("deeper:")) { JsonObject q = questions.get(e.getDescription().substring(7)); if (q != null) answer(q, true); }
+        });
+
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        for (JComponent c : new JComponent[]{walkRow, row(status), row(chapter, position)}) top.add(left(c));
+        top.add(left(new JBScrollPane(caption)));
+        for (JComponent c : new JComponent[]{nav1, nav3, toggles, askRow}) top.add(left(c));
+        add(top, BorderLayout.NORTH);
+        // D in the panel = Stop & discuss (the Codewalk page's shortcut). Not while typing in a text field, and not in the
+        // walk list or the contents tree, where typing finds an entry: disabled there, so they get the key.
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_D, 0), "codewalk-discuss");
+        getActionMap().put("codewalk-discuss", new AbstractAction() {
+            @Override public boolean isEnabled() {
+                Component f = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+                return !(f instanceof javax.swing.text.JTextComponent t && t.isEditable()) && !(f instanceof javax.swing.JTree)
+                        && !(f instanceof javax.swing.JComboBox<?>) && !(f instanceof javax.swing.JList<?>);
+            }
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (isEnabled()) stopAndDiscuss();
+            }
+        });
+        project.putUserData(KEY, this);
+        toc.setRootVisible(false);
+        toc.setShowsRootHandles(true);
+        toc.setToolTipText("Double-click (or Enter) to jump there");
+        toc.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (e.getClickCount() == 2) { javax.swing.tree.TreePath tp = toc.getPathForLocation(e.getX(), e.getY()); if (tp != null) jumpTo(tp); }
+            }
+        });
+        toc.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override public void keyPressed(java.awt.event.KeyEvent e) { if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ENTER && toc.getSelectionPath() != null) jumpTo(toc.getSelectionPath()); }
+        });
+        com.intellij.ui.components.JBTabbedPane tabs = new com.intellij.ui.components.JBTabbedPane();
+        tabs.addTab("Contents", new JBScrollPane(toc));
+        tabs.addTab("Q&A", new JBScrollPane(qa));
+        // a new user lands on the welcome card (setup, the setup wizard, the sample walk) until a walk plays
+        welcome = new WelcomeCard(project, this::hideWelcome);
+        center.add(new JBScrollPane(welcome), "welcome");
+        center.add(tabs, "tabs");
+        add(center, BorderLayout.CENTER);
+        showCenter(!com.intellij.ide.util.PropertiesComponent.getInstance().getBoolean(WelcomeCard.KEY_HIDDEN, false));
+        audioHolder.setPreferredSize(new Dimension(1, 1));
+        add(audioHolder, BorderLayout.SOUTH);
+        renderQa();
+
+        idleTimer = new Timer(1000, e -> {
+            if (disposed || project.isDisposed() || !follow.isSelected()) return;
+            follower.jumpIfIdle();
+            go.setVisible(follower.hasPending());
+        });
+        idleTimer.start();
+        loadCatalog();
+        // Auto-attach only to a player the user attached to before; a player started here was stopped when the
+        // project closed (after a restart the panel kept retrying that dead port).
+        if (props.getBoolean(KEY_CONNECTED, false) && "attach".equals(props.getValue(KEY_MODE)))
+            ApplicationManager.getApplication().invokeLater(() -> { if (!disposed && client == null) { autoAttached = true; attach(); } }, project.getDisposed());
+        else status.setText("Pick a walk and press Start");
+    }
+
+    // ---- layout helpers
+    private static JPanel row(Component... cs) {
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        for (Component c : cs) p.add(c);
+        return p;
+    }
+    private static JComponent left(JComponent c) { c.setAlignmentX(Component.LEFT_ALIGNMENT); return c; }
+    private JButton button(String label, String cmd, String tip) { return small(label, tip, () -> send(cmd, null)); }
+
+    /** A compact button (small margins, slightly smaller font); used by the panel and the diagram window. */
+    static JButton small(String label, String tip, Runnable action) {
+        JButton b = new JButton(label);
+        compact(b);
+        if (tip != null) b.setToolTipText(tip);
+        if (action != null) b.addActionListener(e -> action.run());
+        return b;
+    }
+
+    static void compact(JButton b) {
+        b.setMargin(new java.awt.Insets(1, 5, 1, 5));
+        b.setFont(b.getFont().deriveFont(b.getFont().getSize2D() - 1f));
+    }
+
+    // ---- walks of this project, player start/stop/attach
+    private void loadCatalog() {
+        if (root == null) { status.setText("This project has no folder"); return; }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            List<WalkCatalog.Entry> list = WalkCatalog.list(Path.of(root));
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed) return;
+                walks.removeAllItems();
+                String saved = props.getValue(KEY_WALK);
+                for (WalkCatalog.Entry e : list) { walks.addItem(e); if (e.file().toString().equals(saved)) walks.setSelectedItem(e); }
+                if (list.isEmpty()) status.setText("No walks in this project yet. Press ＋ to have Codex or Claude write one, or try the sample walk (? in the title bar: setup and the sample).");
+            }, project.getDisposed());
+        });
+    }
+
+    private void diagramToggled() {
+        props.setValue(KEY_DIAGRAM, diagram.isSelected(), true);
+        if (!diagram.isSelected()) { diagramWindow.setVisible(false); return; }
+        lastDiagramKey = null;                                            // review: show the current phrase's diagram, not an old one
+        if (lastShownPhrase != null) showDiagram(lastShownPhrase);
+    }
+
+    private void startPlayer() { startPlayer(false); }
+
+    /** {@code quiet} (MCP): no dialogs; a missing narration consent means captions only. */
+    private void startPlayer(boolean quiet) {
+        if (starting || attaching) { status.setText(starting ? "A start is already in progress" : "An attach is in progress"); return; }
+        WalkCatalog.Entry e = (WalkCatalog.Entry) walks.getSelectedItem();
+        if (e == null) { status.setText("No walk selected"); return; }
+        if (quiet && !e.playable()) { status.setText("Not playable here: " + e); return; }
+        if (!e.owned()) {
+            Messages.showInfoMessage(project, "This walk belongs to another folder:\n" + e.walkRoot()
+                    + "\n\nOpen that folder as a project to play it (File → Open).", "Codewalk: Walk of Another Project");
+            return;
+        }
+        if (!e.sourceExists()) {
+            Messages.showInfoMessage(project, "This walk's source folder is missing:\n" + e.walkRoot(), "Codewalk: Source Missing");
+            return;
+        }
+        props.setValue(KEY_WALK, e.file().toString());
+        props.setValue(KEY_MODE, "start");
+        startStop.setEnabled(false);
+        starting = true;
+        mcpConnection = quiet;                                            // an MCP start: its automatic answers never open a dialog
+        long op = ++lifecycleOp;
+        status.setText("Starting the player for " + e.title() + "…");
+        CodewalkSettings settings = CodewalkSettings.get();
+        CodewalkSettings.Data d = settings.getState();
+        ApplicationManager.getApplication().executeOnPooledThread(() -> { try {
+            Path engine = engineDir();                                                            // file checks: off the EDT
+            String python = d.python.isBlank() ? CodewalkSettings.detectPython() : d.python;
+            if (python.isBlank()) {
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (op != lifecycleOp) return;                         // cancelled meanwhile
+                    starting = false;
+                    startStop.setEnabled(true);
+                    status.setText("Python 3.10 or newer is needed: install it, then ⚙ › Python › Detect. (? for Getting started)");
+                }, com.intellij.openapi.application.ModalityState.any());
+                return;
+            }
+            // The bundled engine with a local Python. The Azure key comes from the password store, used only with consent
+            // (asked once, when a key is set; "Captions only" turns narration off).
+            String found = settings.effectiveAzureKey(), region = settings.effectiveAzureRegion();
+            if (found != null && !settings.hasConsent("azure") && quiet) found = null;
+            if (found != null && !settings.hasConsent("azure")) {
+                boolean[] ok = {false};
+                ApplicationManager.getApplication().invokeAndWait(() -> ok[0] = !disposed && Consent.azure(project), com.intellij.openapi.application.ModalityState.any());   // #31: also over Settings
+                if (!ok[0]) found = null;
+            }
+            String key = found;
+            dev.arahet.idea.core.NativePlayer.Running r = null;
+            String error = null;
+            try {
+                if (engine == null) throw new java.io.IOException("the bundled engine was not found");
+                r = dev.arahet.idea.core.NativePlayer.start(new dev.arahet.idea.core.NativePlayer.Config(python, engine, e.file(), e.walkRoot(), stateDir(),
+                        d.portFrom, d.portTo, key, region), Duration.ofSeconds(40));
+            } catch (java.io.IOException | RuntimeException ex) { error = ex.getMessage(); }   // always reaches the callback (starting = false)
+            dev.arahet.idea.core.NativePlayer.Running started = r;
+            String failure = error;
+            // review MCP-01: no expiry on project close, so a player started meanwhile is always stopped
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed || op != lifecycleOp) { stopQuietly(started); return; }   // closed or cancelled: the late player is stopped
+                starting = false;
+                startStop.setEnabled(true);
+                if (started == null) { status.setText("Start failed: " + failure + " (⚙ settings)"); return; }
+                running = started;
+                startStop.setText("Stop");
+                portField.setText(String.valueOf(started.port));
+                walkFile = e.file();                               // M03: this file, not another walk with the same id
+                connect(started.port, "Started " + e.title() + " (" + (key != null ? "Azure voice" : "captions only: no Azure key, set one in ⚙") + ")");
+                preloadWalk(e.file());                             // after connect: it belongs to the new connection
+            }, com.intellij.openapi.application.ModalityState.defaultModalityState());
+        } catch (RuntimeException ex) {                                   // re-review r2: a failure before launch also ends the start
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed || op != lifecycleOp) return;
+                starting = false;
+                startStop.setEnabled(true);
+                status.setText("Start failed: " + ex.getMessage() + " (⚙ settings)");
+            }, com.intellij.openapi.application.ModalityState.any());
+        } });
+    }
+
+    private void stopPlayer() {
+        dev.arahet.idea.core.NativePlayer.Running r = running;
+        if (r == null) return;
+        running = null;
+        disconnect();
+        startStop.setText("Start");
+        status.setText("Stopping the player…");
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            dev.arahet.idea.core.NativePlayer.stop(r);
+            ApplicationManager.getApplication().invokeLater(() -> { if (!disposed) status.setText(r.alive() ? "The player is still running" : "Player stopped"); }, project.getDisposed());
+        });
+    }
+
+    private static void stopQuietly(dev.arahet.idea.core.NativePlayer.Running r) {
+        if (r != null) ApplicationManager.getApplication().executeOnPooledThread(() -> dev.arahet.idea.core.NativePlayer.stop(r));
+    }
+
+    /** The engine bundled in the plugin (codewalk/engine). Public API only (Plugin Verifier: no internal calls). */
+    static Path engineDir() {
+        // <plugin folder>/lib/codewalk.jar holds this class; the engine sits next to lib/
+        try {
+            Path jar = Path.of(CodewalkPanel.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path engine = jar.getParent().getParent().resolve("engine");
+            if (java.nio.file.Files.isRegularFile(engine.resolve("codewalk.py"))) return engine;
+        } catch (Exception ignored) {}
+        // fallback: the IDE's plugins folder, where the ZIP's top folder "codewalk" is installed
+        Path engine = Path.of(com.intellij.openapi.application.PathManager.getPluginsPath(), "codewalk", "engine");
+        return java.nio.file.Files.isRegularFile(engine.resolve("codewalk.py")) ? engine : null;
+    }
+
+    /** Run state per project under IDEA's system folder (never in the project). */
+    private Path stateDir() {
+        String name = project.getName().replaceAll("[^A-Za-z0-9._-]", "_");
+        return com.intellij.openapi.application.PathManager.getSystemDir().resolve("arahet-codewalk").resolve(name + "-" + Integer.toHexString(Objects.hashCode(root)));
+    }
+
+    /** Title action "Attach to a Running Player…": for a player started outside the plugin. */
+    void promptAttach() {
+        String value = Messages.showInputDialog(project, "Port of a Codewalk player that is already running\n(players started with Start connect by themselves).\n\n"
+                + "A player you started outside the IDE uses its own settings and consent, not this plugin's.",
+                "Attach to a Running Player", null, portField.getText(), null);
+        if (value == null || value.isBlank()) return;
+        portField.setText(value.trim());
+        props.setValue(KEY_MODE, "attach");
+        attach();
+    }
+
+    private void attach() { attach(false); }
+
+    private void attach(boolean viaMcp) {
+        if (starting || attaching) { status.setText(starting ? "A start is in progress" : "An attach is already in progress"); return; }
+        int port;
+        try { port = Integer.parseInt(portField.getText().trim()); } catch (NumberFormatException e) { status.setText("Port must be a number"); return; }
+        if (port < 1 || port > 65535) { status.setText("Port must be 1–65535"); return; }
+        status.setText("Looking for a player on port " + port + "…");
+        attaching = true;
+        mcpConnection = viaMcp;
+        long op = ++lifecycleOp;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            // Attach only joins a player that is already running: check once, don't retry an empty port.
+            boolean probe;
+            try { probe = isPlayerState(PlayerClient.forTest(port, ev -> {}).getText("/api/state")); }   // #15: a Codewalk player, not any server
+            catch (RuntimeException e) { probe = false; }
+            boolean up = probe;
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed || op != lifecycleOp) return;                 // closed or cancelled (re-review r3)
+                attaching = false;
+                if (client != null) return;
+                if (up) { walkFile = null; connect(port, "Attached to port " + port); return; }
+                props.setValue(KEY_MODE, "start");
+                props.setValue(KEY_CONNECTED, false, false);
+                status.setText("No player on port " + port + ". Attach joins a running player only; press Start to launch this walk.");
+            }, com.intellij.openapi.application.ModalityState.defaultModalityState());
+        });
+    }
+
+    static boolean isPlayerState(String body) {
+        if (body == null) return false;
+        try {
+            JsonObject o = com.google.gson.JsonParser.parseString(body).getAsJsonObject();
+            return o.has("state") && o.get("state").isJsonObject() && o.has("pageVersion") && o.has("outline");
+        } catch (RuntimeException e) { return false; }
+    }
+
+    private void connect(int port, String note) {
+        props.setValue(KEY_PORT, String.valueOf(port), DEFAULT_PORT);
+        props.setValue(KEY_CONNECTED, true, false);
+        disconnect();
+        failures = 0;
+        long generation = connectionGeneration;
+        status.setText(note + " · connecting…");
+        client = new PlayerClient(port, new PlayerClient.Listener() {
+            @Override public void onEvent(PlayerEvent ev) { postForConnection(generation, () -> handle(ev)); }
+            @Override public void onConnection(boolean connected, String detail) {
+                postForConnection(generation, () -> {
+                    if (connected) { failures = 0; status.setText(note + " · connected"); return; }
+                    failures++;
+                    if (running == null && failures >= 3) {            // attached player gone: stop retrying (a started one may restart)
+                        disconnect();
+                        status.setText("No player on port " + port + ". Pick a walk and press Start, or check the port.");
+                        return;
+                    }
+                    status.setText("Disconnected (" + detail + "), retrying…");
+                });
+            }
+        });
+        client.start();
+        String url = client.baseUrl();
+        if (JBCefApp.isSupported()) {
+            if (audio == null) {
+                audio = JBCefBrowser.createBuilder().setUrl(url).build();
+                Disposer.register(this, audio);
+                // the hidden page never gets the microphone or camera (no voice questions in the IDE)
+                audio.getJBCefClient().addPermissionHandler((browser, frame, origin, permissions, callback) -> { callback.Cancel(); return true; },
+                        audio.getCefBrowser());
+                audioHolder.add(audio.getComponent(), BorderLayout.CENTER);
+                audioHolder.revalidate();
+            } else audio.loadURL(url);
+        } else status.setText(note + " · no embedded browser: narration unavailable here");
+    }
+
+    private void disconnect() {
+        connectionGeneration++;
+        autoAttached = false;
+        if (client != null) client.stop();
+        client = null;
+        follower.reset();
+        go.setVisible(false);
+        playerStatus = null; currentPhraseId = null; lastFollowedId = null; walkLoading = null; walkMissing = null; lastDiagramKey = null;
+        walk = null;                                       // M03: the next player may play another file with the same id
+        play.setText("▶");
+        diagramWindow.setPlaying(false);
+        cont.setVisible(false);
+        questions.clear();
+        tasks.forEach(f -> f.cancel(true));                // review: running answer CLIs end with the connection
+        tasks.clear(); answering.clear(); attempted.clear(); qaNote.clear(); answeringSince.clear();
+        svgCache.clear();                                  // review: a new player may serve other drawings under the same ids
+        renderQa();
+        if (audio != null) audio.loadHTML("<html><body></body></html>");
+    }
+
+    private void postForConnection(long generation, Runnable update) {
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (!disposed && generation == connectionGeneration) update.run();
+        }, project.getDisposed());
+    }
+
+    // ---- events
+    private boolean isPlaying() { return "playing".equals(playerStatus) || "answering".equals(playerStatus); }
+
+    private void handle(PlayerEvent ev) {
+        if (project.isDisposed()) return;
+        if ("hello".equals(ev.type)) applyOutline(dev.arahet.idea.core.Outline.fromHello(ev.raw));
+        syncCombos(ev);
+        if (ev.status != null) {
+            playerStatus = ev.status;
+            if (welcomeShown && "playing".equals(ev.status)) hideWelcome();   // a walk has played: the card has done its job
+            play.setText(isPlaying() ? "⏸" : "▶");
+            play.setToolTipText(isPlaying() ? "Pause" : "Play");
+            diagramWindow.setPlaying(isPlaying());
+            cont.setVisible(List.of("chapter-end", "discussing").contains(ev.status));
+        }
+        if (ev.chapterTitle != null) chapter.setText(ev.chapterTitle + (ev.itemTitle != null ? "  ·  " + ev.itemTitle : ""));
+        if (ev.index >= 0 && ev.total > 0) { position.setText((ev.index + 1) + " / " + ev.total); lastIndex = ev.index; lastTotal = ev.total; }
+        if (ev.chapterTitle != null) lastChapter = ev.chapterTitle;
+        if (ev.statePhraseId != null) currentPhraseId = ev.statePhraseId;
+        // a diagram click said "walk is not loaded yet": phrase events carry their phrase, so the walk was
+        // only ever loaded on state-only events. Load it as soon as the player names it.
+        if (ev.scriptId != null && (walk == null || !ev.scriptId.equals(walk.id))) loadWalk(ev.scriptId);
+        trackQuestions(ev);
+        if (ev.phrase != null) { show(ev.phrase); return; }
+        if (ev.statePhraseId == null || ev.statePhraseId.equals(lastFollowedId)) return;
+        PlayerEvent.Phrase p = walk != null && Objects.equals(walk.id, ev.scriptId) ? walk.phrase(ev.statePhraseId) : null;
+        if (p != null) show(p);
+        else loadWalk(ev.scriptId);
+    }
+
+    /** A phrase became current: caption, editor, diagram. */
+    private void show(PlayerEvent.Phrase p) {
+        lastFollowedId = p.id;
+        if (p.text != null) { caption.setText(p.text); caption.setCaretPosition(0); }
+        javax.swing.tree.TreePath tp = tocPaths.get(p.id);
+        if (tp != null) { toc.setSelectionPath(tp); toc.scrollPathToVisible(tp); }
+        if (follow.isSelected()) followInEditor(p);
+        showDiagram(p);
+    }
+
+    // ---- quick answers from a primed Codex session: it has read the README and the documents it links to
+    private static final String Q_THREAD = "codewalk.quick.thread", Q_FP = "codewalk.quick.fp", Q_COUNT = "codewalk.quick.count";
+    private static final int Q_MAX_QUESTIONS = 40;               // then a fresh session, so it doesn't grow without end
+    private volatile java.util.concurrent.CompletableFuture<String> priming;
+    private volatile String primedFor;
+
+    /** When a walk is known and Codex quick answers are allowed: prepare the session in the background. */
+    private void maybePrime() {
+        CodewalkSettings.Data d = CodewalkSettings.get().getState();
+        if (!"codex".equals(d.quickProvider) || !CodewalkSettings.get().hasConsent(Consent.answerKey(false, "codex")) || walk == null) return;
+        primed();
+    }
+
+    /** The quick-answer session id (prepared once per project overview), or null if it couldn't be made. */
+    private synchronized java.util.concurrent.CompletableFuture<String> primed() {
+        java.util.concurrent.CompletableFuture<String> f = priming;
+        WalkIndex w = walk;
+        com.intellij.ide.util.PropertiesComponent props = com.intellij.ide.util.PropertiesComponent.getInstance(project);
+        String forWalk = w == null ? "" : String.valueOf(w.id);
+        if (f != null && forWalk.equals(primedFor)) {
+            if (!f.isDone()) return f;
+            if (f.getNow(null) != null && props.getInt(Q_COUNT, 0) < Q_MAX_QUESTIONS) return f;
+        }
+        CodewalkSettings.Data d = CodewalkSettings.get().getState();
+        String base = codeRoot(), project0 = root, model = d.codexModel, effort = d.codexEffort, configuredExe = d.codexExe;
+        f = new java.util.concurrent.CompletableFuture<>();
+        priming = f;
+        primedFor = forWalk;
+        java.util.concurrent.CompletableFuture<String> result = f;
+        primingTask = ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try {
+                // M04: the walk's folder must really be in the project (not a link out of it), else the project itself
+                String base0 = PathResolver.insideReal(project0, base) ? base : project0;
+                dev.arahet.idea.core.QuickContext.Pack pack = dev.arahet.idea.core.QuickContext.build(Path.of(base0), w);
+                String fp = pack.fingerprint() + "|" + model + "|" + effort;
+                String known = props.getValue(Q_THREAD);
+                if (known != null && fp.equals(props.getValue(Q_FP)) && props.getInt(Q_COUNT, 0) < Q_MAX_QUESTIONS) { result.complete(known); return; }
+                String exe = !configuredExe.isBlank() ? configuredExe : CodewalkSettings.detectCodex();
+                if (exe.isBlank()) { result.complete(null); return; }
+                ApplicationManager.getApplication().invokeLater(() -> { if (!disposed) status.setText("Quick answers: Codex is reading the README and "
+                        + (pack.fullFiles().size() - 1) + " linked document(s)…"); });
+                dev.arahet.idea.core.AnswerCli.Primed pr = dev.arahet.idea.core.AnswerCli.primeCodex(exe, model, effort, Path.of(base),
+                        dev.arahet.idea.core.QuickContext.primePrompt(pack), Duration.ofMinutes(4));
+                if (pr.threadId() != null) { props.setValue(Q_THREAD, pr.threadId()); props.setValue(Q_FP, fp); props.setValue(Q_COUNT, 0, 0); }
+                ApplicationManager.getApplication().invokeLater(() -> { if (!disposed) status.setText(pr.threadId() != null
+                        ? "Quick answers ready: Codex has read " + String.join(", ", pack.fullFiles()) + " (" + (pr.ms() / 1000) + " s)"
+                        : "Quick answers: Codex couldn't read the overview (" + pr.error() + "); answering without it"); });
+                result.complete(pr.threadId());
+            } catch (RuntimeException e) { result.complete(null); }
+        });
+        return f;
+    }
+
+    /** The primed session failed (e.g. deleted): forget it, so the next question prepares a new one. */
+    private void forgetPrimed() {
+        com.intellij.ide.util.PropertiesComponent props = com.intellij.ide.util.PropertiesComponent.getInstance(project);
+        props.unsetValue(Q_THREAD); props.unsetValue(Q_FP);
+        priming = null;
+    }
+
+    /** The walk that Start launched: read it from its file at once (no search). */
+    private void preloadWalk(Path file) {
+        long generation = connectionGeneration;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            WalkIndex w;
+            try { w = WalkIndex.load(file); }
+            catch (java.io.IOException | RuntimeException ex) { w = null; }
+            WalkIndex found = w;
+            postForConnection(generation, () -> {        // the started file is exact: it replaces a lookup by id (M03)
+                if (found != null && (walk == null || found.id.equals(walk.id))) { walk = found; walkMissing = null; maybePrime(); }
+            });
+        });
+    }
+
+    private void loadWalk(String scriptId) {
+        if (scriptId == null || scriptId.equals(walkLoading) || scriptId.equals(walkMissing) || root == null) return;
+        if (walk != null && scriptId.equals(walk.id)) return;
+        walkLoading = scriptId;
+        long generation = connectionGeneration;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            WalkIndex found = null;
+            Path started = walkFile;                       // M03: the file that was started, when its id matches
+            if (started != null) {
+                try { WalkIndex w = WalkIndex.load(started); if (w != null && scriptId.equals(w.id)) found = w; }
+                catch (java.io.IOException | RuntimeException ignored) {}
+            }
+            if (found == null) found = WalkIndex.find(Path.of(root), scriptId);
+            WalkIndex result = found;
+            postForConnection(generation, () -> {
+                WalkIndex found2 = result;
+                walkLoading = null;
+                if (found2 == null) { walkMissing = scriptId; status.setText("Walk \"" + scriptId + "\" is not in this project; following phrase events only"); return; }
+                walk = found2;
+                maybePrime();
+                PlayerEvent.Phrase p = currentPhraseId == null || currentPhraseId.equals(lastFollowedId) ? null : walk.phrase(currentPhraseId);
+                if (p != null) show(p);
+            });
+        });
+    }
+
+    /** Where the walk's code paths start: the loaded walk's own root (inside the project), else the project. */
+    private String codeRoot() {
+        WalkIndex w = walk;
+        if (w != null && w.root != null && PathResolver.inside(root, w.root.toString())) return w.root.toString();
+        return root;
+    }
+
+    private void followInEditor(PlayerEvent.Phrase phrase) {
+        String path = PathResolver.resolve(codeRoot(), root, phrase.file, SystemInfo.isWindows);
+        long seq = ++phraseSeq, generation = connectionGeneration;
+        if (path != null && !PathResolver.inside(root, path)) { status.setText(phrase.file + " is outside this project: not opened"); return; }
+        if (!phrase.hasCode() || path == null) { applyFollow(phrase, path, null); return; }
+        String project0 = root;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {     // VFS lookup off the EDT (review W2)
+            if (java.nio.file.Files.exists(Path.of(path)) && !PathResolver.insideReal(project0, path)) {   // M04: a link out of the project
+                postForConnection(generation, () -> { if (seq == phraseSeq) status.setText(phrase.file + " leads outside this project (a link): not opened"); });
+                return;
+            }
+            VirtualFile vf = EditorFollower.lookUp(path);
+            postForConnection(generation, () -> { if (seq == phraseSeq && follow.isSelected()) applyFollow(phrase, path, vf); });
+        });
+    }
+
+    private void applyFollow(PlayerEvent.Phrase phrase, String path, VirtualFile vf) {
+        String note = follower.show(phrase, path, vf);
+        go.setVisible(follower.hasPending());
+        if (note != null) status.setText(note);
+    }
+
+    private String currentDiagramId;                          // the diagram on show (for clicks on its parts)
+
+    /** A click on a diagram part: open the code of the phrase that talks about it. */
+    /** The phrase whose code is being opened, or null (the reason is in the status line). */
+    private PlayerEvent.Phrase openPartCode(String part) {
+        if (disposed) return null;
+        WalkIndex w = walk;
+        if (w == null) {
+            tell(walkLoading != null ? "The walk is still loading; click again in a moment"
+                    : walkMissing != null ? "Walk \"" + walkMissing + "\" is not in this project: no code to open"
+                    : "No walk is loaded: start or attach to a walk first");
+            return null;
+        }
+        PlayerEvent.Phrase p = w.codeFor(currentDiagramId, part);
+        if (p == null) { tell("No code is linked to \"" + part + "\" in this walk"); return null; }
+        String path = PathResolver.resolve(codeRoot(), root, p.file, SystemInfo.isWindows);
+        if (path == null || !PathResolver.inside(root, path)) { tell(p.file + " is outside this project: not opened"); return null; }
+        String project0 = root;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            boolean linkOut = java.nio.file.Files.exists(Path.of(path)) && !PathResolver.insideReal(project0, path);   // M04
+            VirtualFile vf = linkOut ? null : EditorFollower.lookUp(path);
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed) return;
+                if (linkOut) { tell(p.file + " leads outside this project (a link): not opened"); return; }
+                String note = follower.open(p, path, vf);
+                go.setVisible(follower.hasPending());
+                tell(note != null ? note : part + " → " + p.file + ":" + p.start + "–" + p.end + " (phrase " + p.id + ")");
+            }, project.getDisposed());
+        });
+        return p;
+    }
+
+    /** A click result: in the panel's status line and in the diagram window's own strip (where the user looks). */
+    private void tell(String text) {
+        status.setText(text);
+        diagramWindow.note(text);
+    }
+
+    private void showDiagram(PlayerEvent.Phrase p) {
+        PlayerEvent.Diagram d = p.diagram;
+        lastShownPhrase = p;
+        currentDiagramId = d == null ? null : d.id;
+        currentDiagramUrl = d == null ? null : d.url;
+        if (!diagram.isSelected()) return;                                // review: don't advance the key while hidden
+        String key = d == null ? null : d.url + "|" + d.components + "|" + d.focus;
+        if (Objects.equals(key, lastDiagramKey)) return;
+        lastDiagramKey = key;
+        if (d == null || d.url == null) { if (diagramWindow.isShowing()) diagramWindow.show(null, null, null, null); return; }
+        PlayerClient c = client;
+        long generation = connectionGeneration;
+        String cached = svgCache.get(d.url);
+        if (cached != null) { diagramWindow.show(d.title, cached, d.components, d.focus); diagramWindow.setVisible(true); return; }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            String svg = c == null ? null : c.getText(d.url);
+            postForConnection(generation, () -> {
+                if (!Objects.equals(lastDiagramKey, key) || !diagram.isSelected()) return;
+                if (svg != null) svgCache.put(d.url, svg);
+                diagramWindow.show(d.title, svg, d.components, d.focus);
+                diagramWindow.setVisible(true);
+            });
+        });
+    }
+
+    // ---- contents (TOC) and settings from the player
+    private record TocNode(String label, String phraseId) { @Override public String toString() { return dev.arahet.idea.core.UiText.plain(label); } }
+
+    private void applyOutline(dev.arahet.idea.core.Outline o) {
+        if (o == null) return;
+        tocRoot.removeAllChildren();
+        tocPaths.clear();
+        javax.swing.tree.DefaultTreeModel model = (javax.swing.tree.DefaultTreeModel) toc.getModel();
+        int ci = 0;
+        for (dev.arahet.idea.core.Outline.Chapter c : o.chapters) {
+            javax.swing.tree.DefaultMutableTreeNode cn = new javax.swing.tree.DefaultMutableTreeNode(new TocNode(++ci + ". " + c.title(), c.firstPhrase()));
+            for (dev.arahet.idea.core.Outline.Item it : c.items()) {
+                javax.swing.tree.DefaultMutableTreeNode in = new javax.swing.tree.DefaultMutableTreeNode(new TocNode(it.title(), it.firstPhrase()));
+                for (dev.arahet.idea.core.Outline.Phrase ph : it.phrases()) {
+                    String t = ph.text() == null ? "" : ph.text();
+                    in.add(new javax.swing.tree.DefaultMutableTreeNode(new TocNode(ph.n() + "  " + (t.length() > 70 ? t.substring(0, 70) + "…" : t), ph.id())));
+                }
+                cn.add(in);
+            }
+            tocRoot.add(cn);
+        }
+        model.reload();
+        for (int i = 0; i < toc.getRowCount(); i++) toc.expandRow(i);         // chapters open; topics collapsed below
+        java.util.Enumeration<javax.swing.tree.TreeNode> all = tocRoot.depthFirstEnumeration();
+        while (all.hasMoreElements()) {
+            javax.swing.tree.DefaultMutableTreeNode n = (javax.swing.tree.DefaultMutableTreeNode) all.nextElement();
+            if (n.isLeaf() && n.getUserObject() instanceof TocNode t && t.phraseId() != null) tocPaths.put(t.phraseId(), new javax.swing.tree.TreePath(n.getPath()));
+        }
+        if (!o.voices.isEmpty()) {
+            updatingCombos = true;
+            Object sel = voice.getSelectedItem();
+            voice.removeAllItems();
+            for (String v : o.voices) voice.addItem(v);
+            if (sel != null && o.voices.contains(sel)) voice.setSelectedItem(sel);
+            updatingCombos = false;
+        }
+    }
+
+    private void jumpTo(javax.swing.tree.TreePath tp) {
+        Object last = ((javax.swing.tree.DefaultMutableTreeNode) tp.getLastPathComponent()).getUserObject();
+        if (!(last instanceof TocNode t) || t.phraseId() == null) return;
+        JsonObject a = new JsonObject(); a.addProperty("phrase", t.phraseId());
+        send("goto", a);
+    }
+
+    /** Shows the player's current voice and speed without sending them back. */
+    private void syncCombos(PlayerEvent ev) {
+        updatingCombos = true;
+        try {
+            if (ev.voice != null && !ev.voice.equals(voice.getSelectedItem())) {
+                boolean known = false;
+                for (int i = 0; i < voice.getItemCount(); i++) known |= ev.voice.equals(voice.getItemAt(i));
+                if (!known) voice.addItem(ev.voice);
+                voice.setSelectedItem(ev.voice);
+            }
+            if (!Double.isNaN(ev.rate)) {
+                String r = ev.rate == Math.rint(ev.rate) ? String.valueOf((long) ev.rate) : String.valueOf(ev.rate);
+                if (!r.equals(speed.getSelectedItem())) speed.setSelectedItem(r);
+            }
+        } finally { updatingCombos = false; }
+    }
+
+    // ---- questions and answers
+    private void sendQuestion() {
+        String text = ask.getText().trim();
+        if (text.isEmpty()) return;
+        JsonObject a = new JsonObject(); a.addProperty("text", text);
+        send("ask", a);
+        ask.setText("");
+    }
+
+    private void trackQuestions(PlayerEvent ev) {
+        if (ev.type == null || ev.raw == null) return;
+        boolean changed = false;
+        if ("hello".equals(ev.type) && ev.raw.has("questions") && ev.raw.get("questions").isJsonArray()) {
+            JsonObject newest = null;
+            for (var el : ev.raw.getAsJsonArray("questions")) if (el.isJsonObject()) {
+                JsonObject q = el.getAsJsonObject();
+                put(q); changed = true;
+                if (!q.has("answer") || q.get("answer").isJsonNull()) newest = q;
+            }
+            if (newest != null) answer(newest, false, true);  // only the newest unanswered one, no dialog flood
+        } else if (List.of("question", "question-update", "answer").contains(ev.type) && ev.raw.has("question") && ev.raw.get("question").isJsonObject()) {
+            JsonObject q = ev.raw.getAsJsonObject("question");
+            put(q); changed = true;
+            if ("question".equals(ev.type)) answer(q, false);          // quick answer by the configured CLI
+        }
+        if (changed) renderQa();
+    }
+
+    /** Answers a question with the configured CLI: quick (fresh, read-only) or deeper (resumes the project's T2 session). */
+    private void answer(JsonObject q, boolean deeper) { answer(q, deeper, false); }
+
+    /** {@code automatic}: started by a reconnect, not by the user; then a "Not now" given earlier this session is kept. */
+    private void answer(JsonObject q, boolean deeper, boolean automatic) {
+        String qid = text(q, "id"), question = text(q, "text");
+        if (qid.isEmpty() || question.isEmpty()) return;
+        if (!deeper && !attempted.add(qid)) return;                       // one quick try per question and connection
+        if (!answering.add(qid + (deeper ? ":d" : ":q"))) return;
+        CodewalkSettings.Data d = CodewalkSettings.get().getState();
+        CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
+        String provider = deeper ? pd.t2Provider : d.quickProvider;
+        String fail = null;
+        if (provider == null || "none".equals(provider)) fail = deeper ? "No T2 session set (⚙ settings › T2)" : null;
+        else if (deeper && pd.t2Session.isBlank()) fail = "No T2 session id set (⚙ settings › T2)";
+        dev.arahet.idea.core.AnswerCli.Kind kind = "codex".equals(provider) ? dev.arahet.idea.core.AnswerCli.Kind.CODEX : dev.arahet.idea.core.AnswerCli.Kind.CLAUDE;
+        String consentKey = Consent.answerKey(deeper, provider);
+        boolean quiet = mcpQuietCall || mcpTicket(q) != null || (automatic && mcpConnection);   // review MCP-01 P1
+        if (fail == null && provider != null && !"none".equals(provider) && !CodewalkSettings.get().hasConsent(consentKey)) {
+            if (quiet) fail = "consent needed: " + consentKey + " (allow it once in the panel: Ask there, or click Go deeper)";
+            else if (automatic && declined.contains(consentKey)) fail = "Quick answers not allowed yet: ask again, or change ⚙ settings";
+            else if (!Consent.answers(project, deeper, provider, pd.t2Session)) {
+                declined.add(consentKey);
+                fail = (deeper ? "Go deeper" : "Quick answers") + " not allowed yet: ask again, or change ⚙ settings";
+            }
+        }
+        if (fail != null || provider == null || "none".equals(provider)) {
+            answering.remove(qid + (deeper ? ":d" : ":q"));
+            if (!deeper && fail != null) attempted.remove(qid);              // a later ask may try again
+            if (fail != null) { qaNote.put(qid, fail); renderQa(); }
+            return;
+        }
+        String model = deeper ? pd.t2Model : (kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX ? d.codexModel : d.claudeModel);
+        String effort = kind != dev.arahet.idea.core.AnswerCli.Kind.CODEX ? null : deeper ? pd.t2Effort : d.codexEffort;
+        String session = deeper ? pd.t2Session : null;
+        String label = (deeper ? "T2 " + provider + " (" + pd.t2Session + ")" : provider + " quick");
+        JsonObject ctx = q.has("context") && q.get("context").isJsonObject() ? q.getAsJsonObject("context") : new JsonObject();
+        String phraseText = text(ctx, "phraseText");
+        JsonObject code = ctx.has("code") && ctx.get("code").isJsonObject() ? ctx.getAsJsonObject("code") : null;
+        qaNote.put(qid, label + " is answering…");
+        answeringSince.put(qid, System.nanoTime());
+        if (!answerClock.isRunning()) answerClock.start();
+        renderQa();
+        long generation = connectionGeneration;
+        // quick answers work in the walked project's folder; Go deeper keeps the project folder (Claude finds sessions by folder)
+        Path codeBase = Path.of(codeRoot()).toAbsolutePath().normalize(), workDir = deeper ? Path.of(root) : codeBase;
+        String configuredExe = kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX ? d.codexExe : d.claudeExe;
+        tasks.removeIf(java.util.concurrent.Future::isDone);
+        tasks.add(ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            try {
+                String exe = !configuredExe.isBlank() ? configuredExe            // detection: file checks, off the EDT (#5)
+                        : kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX ? CodewalkSettings.detectCodex() : CodewalkSettings.detectClaude();
+                if (exe.isBlank()) {
+                    postForConnection(generation, () -> { answering.remove(qid + (deeper ? ":d" : ":q")); answeringSince.remove(qid); if (!deeper) attempted.remove(qid);
+                        qaNote.put(qid, provider + " CLI not found (⚙ settings)"); renderQa(); });
+                    return;
+                }
+                String ref = null, excerpt = null;
+                if (code != null && !text(code, "file").isEmpty()) {
+                    String file = text(code, "file");
+                    int start = code.has("start") ? code.get("start").getAsInt() : 1, end = code.has("end") ? code.get("end").getAsInt() : start;
+                    ref = file + ":" + start + "-" + end;
+                    try {
+                        Path project0 = Path.of(root).toAbsolutePath().normalize(), src = codeBase.resolve(file).normalize();
+                        if (!src.startsWith(project0) || !PathResolver.insideReal(project0.toString(), src.toString()))
+                            throw new java.io.IOException("outside the project");   // review: no reads outside the project; M04: nor through links
+                        List<String> lines = java.nio.file.Files.readAllLines(src);
+                        int a = Math.max(1, start - 5), b = Math.min(lines.size(), Math.max(end, start) + 5);
+                        if (b - a > 120) b = a + 120;
+                        StringBuilder ex = new StringBuilder();
+                        for (int i = a; i <= b; i++) ex.append(i).append(": ").append(lines.get(i - 1)).append('\n');
+                        excerpt = ex.toString();
+                    } catch (Exception ignored) {}
+                }
+                String prompt = dev.arahet.idea.core.AnswerCli.prompt(question, phraseText, ref, excerpt, deeper);
+                // Codex quick answers: ask the primed session (it holds the README, linked documents and file list); wait for
+                // it if it is still being prepared. Through the Codex app when it runs (no process start, ~5 s).
+                String quickThread = null;
+                if (!deeper && kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX && walk != null) {
+                    try { quickThread = primed().get(4, java.util.concurrent.TimeUnit.MINUTES); }
+                    catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }   // cancelled: start no CLI
+                    catch (Exception ignored) {}
+                    if (quickThread != null) prompt = dev.arahet.idea.core.AnswerCli.primedPrompt(question, phraseText, ref, excerpt);
+                }
+                String primedThread = quickThread;
+                // Go deeper: a Codex session is reached through the Codex app when its service runs (no "active writer"
+                // conflict with a session open there); a Claude session made in WSL runs there (⚙ › T2 › WSL distro).
+                String codexApp = (deeper || primedThread != null) && kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX
+                        ? dev.arahet.idea.core.AnswerCli.codexAppAddress(System.getenv("CODEX_HOME"), System.getProperty("user.home")) : null;
+                String wsl = deeper && kind == dev.arahet.idea.core.AnswerCli.Kind.CLAUDE && SystemInfo.isWindows && !pd.t2Wsl.isBlank() ? pd.t2Wsl : null;
+                String useSession = primedThread != null ? primedThread : session;
+                dev.arahet.idea.core.AnswerCli.Result first = dev.arahet.idea.core.AnswerCli.run(new dev.arahet.idea.core.AnswerCli.Request(
+                        kind, exe, deeper && codexApp != null ? null : model, deeper && codexApp != null ? null : effort, workDir, prompt, useSession,
+                        deeper ? Duration.ofMinutes(15) : Duration.ofSeconds(120), codexApp, wsl, primedThread != null));
+                dev.arahet.idea.core.AnswerCli.Result r0 = first;
+                if (primedThread != null && !first.ok()) {
+                    // the primed session is gone or busy: answer this one without it, and prepare a new session next time
+                    ApplicationManager.getApplication().invokeLater(this::forgetPrimed);
+                    r0 = dev.arahet.idea.core.AnswerCli.run(new dev.arahet.idea.core.AnswerCli.Request(kind, exe, model, effort, workDir,
+                            dev.arahet.idea.core.AnswerCli.prompt(question, phraseText, ref, excerpt, false), null, Duration.ofSeconds(120)));
+                } else if (primedThread != null) {
+                    com.intellij.ide.util.PropertiesComponent props = com.intellij.ide.util.PropertiesComponent.getInstance(project);
+                    props.setValue(Q_COUNT, props.getInt(Q_COUNT, 0) + 1, 0);
+                }
+                dev.arahet.idea.core.AnswerCli.Result r = r0;
+                String how = primedThread != null && first.ok() ? " (primed)" : "";
+                postForConnection(generation, () -> {
+                    answering.remove(qid + (deeper ? ":d" : ":q"));
+                    answeringSince.remove(qid);
+                    if (!r.ok()) {
+                        String err = r.error() == null ? "" : r.error();
+                        if (deeper && kind == dev.arahet.idea.core.AnswerCli.Kind.CLAUDE && wsl == null && err.contains("No conversation found"))
+                            err += SystemInfo.isWindows ? ". If this session was made by Claude in WSL, enter its distro in ⚙ › T2 › WSL distro (e.g. Ubuntu-24.04)" : "";
+                        qaNote.put(qid, label + " failed: " + err); renderQa(); return;
+                    }
+                    qaNote.remove(qid);
+                    JsonObject a = new JsonObject();
+                    a.addProperty("qid", qid);
+                    a.addProperty("text", r.text());
+                    a.addProperty("by", label + how + (r.via().isEmpty() ? "" : " " + r.via()) + (wsl != null ? " in WSL (forked)" : "") + " · " + (r.ms() / 1000) + " s");
+                    send("answer", a);
+                });
+            } catch (RuntimeException e) {                                     // never leave the question at "answering…"
+                postForConnection(generation, () -> { answering.remove(qid + (deeper ? ":d" : ":q")); answeringSince.remove(qid);
+                    if (!deeper) attempted.remove(qid); qaNote.put(qid, "answer failed: " + e); renderQa(); });
+            }
+        }));
+    }
+
+    private void put(JsonObject q) {
+        if (q.has("id") && q.get("id").isJsonPrimitive()) questions.put(q.get("id").getAsString(), q);
+    }
+
+    private void renderQa() { renderQa(false); }
+
+    /** {@code keepScroll}: a clock tick; keep where the reader has scrolled to. */
+    private void renderQa(boolean keepScroll) {
+        java.awt.Point at = keepScroll && qa.getParent() instanceof javax.swing.JViewport vp ? vp.getViewPosition() : null;
+        StringBuilder html = new StringBuilder("<html><body style='font-family:sans-serif;font-size:11px'>");
+        if (questions.isEmpty()) html.append("<i>Questions and answers appear here.</i>");
+        List<JsonObject> list = List.copyOf(questions.values());
+        for (int i = list.size() - 1; i >= 0; i--) {
+            JsonObject q = list.get(i);
+            html.append("<p><b>").append(esc(text(q, "text"))).append("</b><br>");
+            JsonObject ans = q.has("answer") && q.get("answer").isJsonObject() ? q.getAsJsonObject("answer") : null;
+            String qid = text(q, "id"), note = qaNote.get(qid);
+            if (ans != null) html.append(esc(text(ans, "text"))).append("<br><span style='color:gray'>").append(esc(text(ans, "by"))).append("</span>");
+            Long since = answeringSince.get(qid);
+            if (since != null && note != null) note = note + " " + ((System.nanoTime() - since) / 1_000_000_000L) + " s";
+            if (ans == null) html.append("<span style='color:gray'>").append(esc(note != null ? note : q.has("status") ? text(q, "status")
+                    : "none".equals(CodewalkSettings.get().getState().quickProvider) ? "No answerer set: choose Codex or Claude in ⚙ › Quick answers, or use Go deeper."
+                    : "waiting for an answer…")).append("</span>");
+            if (ans != null && note != null) html.append("<br><span style='color:gray'>").append(esc(note)).append("</span>");
+            html.append("<br><a href='deeper:").append(esc(qid)).append("'>Go deeper (T2)</a>");
+            html.append("</p>");
+        }
+        qa.setText(html.append("</body></html>").toString());
+        qa.setCaretPosition(0);
+        if (at != null && qa.getParent() instanceof javax.swing.JViewport vp) javax.swing.SwingUtilities.invokeLater(() -> vp.setViewPosition(at));
+    }
+
+    private static String text(JsonObject o, String k) { return o.has(k) && o.get(k).isJsonPrimitive() ? o.get(k).getAsString() : ""; }
+    private static String esc(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;").replace("\n", "<br>"); }
+
+    /**
+     * Stop &amp; discuss (button, D in the panel, or the "Codewalk: Stop and Discuss" action). Playback pauses first, then the note is asked; the note goes to the walk's author as a discussion.
+     * Cancel leaves the walk paused.
+     */
+    void stopAndDiscuss() {
+        if (client == null) { status.setText("Start a walk or attach to a player first"); return; }
+        if (isPlaying()) send("pause", null);
+        String note = Messages.showInputDialog(project, "What should the walk's author change or explain? (optional)", "Stop & Discuss", null);
+        if (note == null) { status.setText("Paused. Press ▶ to continue"); return; }
+        JsonObject a = new JsonObject(); a.addProperty("note", note.strip());
+        send("discuss", a);
+        status.setText(note.isBlank() ? "Discussing: press Continue to go on" : "Note sent to the walk's author; press Continue to go on");
+    }
+
+    // ---- entry points for the MCP tools (CodewalkMcpTools). EDT. Same code paths as the buttons; never a dialog.
+    java.util.List<WalkCatalog.Entry> mcpWalks() {
+        java.util.List<WalkCatalog.Entry> l = new java.util.ArrayList<>();
+        for (int i = 0; i < walks.getItemCount(); i++) if (walks.getItemAt(i) instanceof WalkCatalog.Entry e) l.add(e);
+        return l;
+    }
+
+    // Each returns a JSON result; {"error": "..."} when refused. Asynchronous work is reported as queued: poll mcpStatus().
+    private static JsonObject err(String why) { JsonObject o = new JsonObject(); o.addProperty("error", why); return o; }
+
+    JsonObject mcpStart(String walkIdOrTitle) {
+        if (starting) return err("a start is already in progress");
+        if (attaching) return err("an attach is in progress");
+        if (running != null || client != null) return err("a walk is already running or attached: stop it first");
+        for (WalkCatalog.Entry e : mcpWalks())
+            if (walkIdOrTitle.equals(e.id()) || walkIdOrTitle.equals(e.title())) {
+                if (!e.playable()) return err("not playable here: " + e);
+                walks.setSelectedItem(e);
+                startPlayer(true);
+                if (!starting) return err(status.getText());
+                JsonObject r = new JsonObject(); r.addProperty("queued", true); r.addProperty("walk", e.id());
+                return r;
+            }
+        return err("no walk \"" + walkIdOrTitle + "\" in this project");
+    }
+
+    JsonObject mcpStop() {
+        JsonObject r = new JsonObject();
+        if (starting || attaching) {                                       // the pending callback sees a newer op and backs off
+            r.addProperty("result", starting ? "cancelled start" : "cancelled attach");
+            lifecycleOp++;
+            starting = false; attaching = false;
+            startStop.setEnabled(true);
+            status.setText(r.get("result").getAsString().equals("cancelled start") ? "Start cancelled" : "Attach cancelled");
+        }
+        else if (running != null) { stopPlayer(); r.addProperty("result", "stopping"); }
+        else if (client != null) { disconnect(); r.addProperty("result", "detached"); }
+        else r.addProperty("result", "nothing to stop");
+        return r;
+    }
+
+    JsonObject mcpAttach(int port) {
+        if (starting) return err("a start is in progress");
+        if (attaching) return err("an attach is already in progress");
+        if (running != null || client != null) return err("a walk is already running or attached: stop it first");
+        portField.setText(String.valueOf(port));
+        attach(true);
+        JsonObject r = new JsonObject(); r.addProperty("queued", true); r.addProperty("port", port);
+        return r;
+    }
+
+    JsonObject mcpCommand(String cmd, String phrase) {
+        if (client == null) return err("not connected");
+        if ("goto".equals(cmd)) {
+            if (phrase == null) return err("goto needs a phrase id");
+            WalkIndex w = walk;
+            if (w == null) return err("the walk is not loaded yet");
+            if (w.phrase(phrase) == null) return err("no phrase " + phrase + " in this walk");
+            JsonObject a = new JsonObject(); a.addProperty("phrase", phrase); send("goto", a);
+        } else send(cmd, null);
+        JsonObject r = new JsonObject(); r.addProperty("queued", cmd);
+        return r;
+    }
+
+    /** Quick-answer consent must already exist: an MCP call never asks. The ticket finds the question in mcpStatus().qa. */
+    JsonObject mcpAsk(String question) {
+        if (client == null) return err("not connected");
+        String provider = CodewalkSettings.get().getState().quickProvider;
+        if (provider != null && !"none".equals(provider) && !CodewalkSettings.get().hasConsent(Consent.answerKey(false, provider)))
+            return err("consent needed: " + Consent.answerKey(false, provider) + " (allow quick answers once in the panel)");
+        int ticket = ++mcpTicketSeq;
+        JsonObject a = new JsonObject(); a.addProperty("text", question); send("ask", a, "idea-mcp:" + mcpNonce + ":" + ticket);
+        JsonObject r = new JsonObject(); r.addProperty("queued", true); r.addProperty("ticket", ticket); r.addProperty("text", question);
+        return r;
+    }
+
+    JsonObject mcpGoDeeper(String qid) {
+        JsonObject q = questions.get(qid);
+        if (q == null) return err("no question " + qid);
+        CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
+        if ("none".equals(pd.t2Provider) || pd.t2Session.isBlank()) return err("no T2 session set (⚙ settings › T2)");
+        if (!CodewalkSettings.get().hasConsent(Consent.answerKey(true, pd.t2Provider)))
+            return err("consent needed: " + Consent.answerKey(true, pd.t2Provider) + " (use Go deeper once in the panel)");
+        mcpQuietCall = true;
+        try { answer(q, true); } finally { mcpQuietCall = false; }
+        JsonObject r = new JsonObject(); r.addProperty("queued", true); r.addProperty("qid", qid);
+        return r;
+    }
+
+    JsonObject mcpDiscuss(String note) {
+        if (client == null) return err("not connected");
+        if (isPlaying()) send("pause", null);
+        JsonObject a = new JsonObject(); a.addProperty("note", note.strip()); send("discuss", a);
+        status.setText("Discussing (MCP): press Continue to go on");
+        JsonObject r = new JsonObject(); r.addProperty("queued", true);
+        return r;
+    }
+
+    /** A click on that diagram part: {result, opening, file, start, end, phrase, diagram}; file null when nothing opens. */
+    JsonObject mcpClickPart(String part) {
+        // re-review r2: only a box of the diagram on screen, as a real click (its SVG data-qualified-name)
+        if (!diagramWindow.isShowing() || currentDiagramUrl == null) return err("no diagram is shown (codewalk_diagram visible=true, or go to a phrase with a diagram)");
+        String svg = svgCache.get(currentDiagramUrl);
+        if (svg == null) return err("the diagram is still loading");
+        if (!dev.arahet.idea.core.DiagramParts.has(svg, part)) return err("\"" + part + "\" is not a part of the diagram shown (" + currentDiagramId + ")");
+        PlayerEvent.Phrase p = openPartCode(part);
+        JsonObject r = new JsonObject();
+        r.addProperty("result", status.getText());
+        r.addProperty("opening", p != null);                              // queued: the editor follows in status.editor
+        r.addProperty("file", p == null ? null : p.file);
+        if (p != null) { r.addProperty("start", p.start); r.addProperty("end", p.end); r.addProperty("phrase", p.id); }
+        r.addProperty("diagram", currentDiagramId);
+        return r;
+    }
+
+    JsonObject mcpDiagram(Boolean visible, boolean fit) {
+        if (visible != null && visible != diagram.isSelected()) { diagram.setSelected(visible); diagramToggled(); }
+        if (fit) diagramWindow.fit();
+        JsonObject r = new JsonObject(); r.add("diagram", mcpStatus().getAsJsonObject("diagram"));
+        return r;
+    }
+
+    /** The "?" in the title bar: the welcome card with setup, the setup wizard and the sample walk. */
+    void showWelcome() {
+        com.intellij.ide.util.PropertiesComponent.getInstance().setValue(WelcomeCard.KEY_HIDDEN, false, false);
+        welcome.refresh();
+        showCenter(true);
+    }
+
+    private void hideWelcome() {
+        com.intellij.ide.util.PropertiesComponent.getInstance().setValue(WelcomeCard.KEY_HIDDEN, true, false);
+        showCenter(false);
+    }
+
+    private void showCenter(boolean welcomeCard) {
+        welcomeShown = welcomeCard;
+        ((java.awt.CardLayout) center.getLayout()).show(center, welcomeCard ? "welcome" : "tabs");
+    }
+
+    JsonObject mcpStatus() {
+        CodewalkSettings.Data d = CodewalkSettings.get().getState();
+        JsonObject o = new JsonObject();
+        o.addProperty("project", root);
+        o.addProperty("panel", true);
+        o.addProperty("welcome", welcomeShown);
+        o.addProperty("mcpControl", d.mcpControl);
+        o.addProperty("starting", starting);
+        o.addProperty("attaching", attaching);
+        o.addProperty("connected", client != null);                      // the panel has a player connection
+        o.addProperty("stateReceived", client != null && playerStatus != null);   // and the player has sent its state
+        Integer port = null;
+        try { port = Integer.valueOf(portField.getText().trim()); } catch (NumberFormatException ignored) {}
+        o.addProperty("port", port);
+        o.addProperty("startedByPlugin", running != null);
+        o.addProperty("viaMcp", mcpConnection);
+        o.addProperty("statusLine", status.getText());
+        JsonObject wj = new JsonObject();
+        WalkIndex w = walk;
+        wj.addProperty("id", w != null ? w.id : null);
+        wj.addProperty("title", w != null ? w.title : null);
+        wj.addProperty("loaded", w != null);
+        o.add("walk", wj);
+        JsonObject pj = new JsonObject();
+        pj.addProperty("status", playerStatus);
+        pj.addProperty("phraseId", currentPhraseId);
+        pj.addProperty("index", lastIndex);
+        pj.addProperty("total", lastTotal);
+        pj.addProperty("chapter", lastChapter);
+        pj.addProperty("caption", caption.getText());
+        o.add("player", pj);
+        JsonObject ej = new JsonObject();
+        String[] h = follower.highlighted();
+        ej.addProperty("file", h == null ? null : h[0]);
+        ej.addProperty("line", h == null ? null : Integer.valueOf(h[1]));
+        ej.addProperty("follow", follow.isSelected());
+        o.add("editor", ej);
+        JsonObject dj = new JsonObject();
+        dj.addProperty("visible", diagramWindow.isShowing());
+        dj.addProperty("id", currentDiagramId);
+        java.awt.Rectangle b = diagramWindow.bounds();
+        if (b != null) { com.google.gson.JsonArray ba = new com.google.gson.JsonArray(); ba.add(b.x); ba.add(b.y); ba.add(b.width); ba.add(b.height); dj.add("bounds", ba); }
+        dj.addProperty("opacity", diagramWindow.opacityPercent());
+        dj.addProperty("note", diagramWindow.stripText());
+        o.add("diagram", dj);
+        JsonObject qj = new JsonObject();
+        qj.addProperty("provider", d.quickProvider);
+        java.util.concurrent.CompletableFuture<String> f = priming;
+        String th = f != null && f.isDone() ? f.getNow(null) : null;
+        qj.addProperty("session", f == null ? "none" : !f.isDone() ? "preparing" : th != null ? "ready" : "failed");
+        qj.addProperty("thread", th == null ? null : th.substring(0, Math.min(8, th.length())));
+        qj.addProperty("questionsInSession", com.intellij.ide.util.PropertiesComponent.getInstance(project).getInt(Q_COUNT, 0));
+        o.add("quick", qj);
+        CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
+        JsonObject tj = new JsonObject();
+        boolean t2 = pd.t2Provider != null && !"none".equals(pd.t2Provider) && !pd.t2Session.isBlank();
+        tj.addProperty("provider", pd.t2Provider);
+        tj.addProperty("sessionSet", t2);
+        tj.addProperty("consent", t2 && CodewalkSettings.get().hasConsent(Consent.answerKey(true, pd.t2Provider)));
+        o.add("t2", tj);
+        com.google.gson.JsonArray qa = new com.google.gson.JsonArray();
+        for (JsonObject q : List.copyOf(questions.values())) {
+            JsonObject e = new JsonObject();
+            String qid = text(q, "id");
+            e.addProperty("qid", qid);
+            e.addProperty("ticket", mcpTicket(q));
+            e.addProperty("text", text(q, "text"));
+            JsonObject ans = q.has("answer") && q.get("answer").isJsonObject() ? q.getAsJsonObject("answer") : null;
+            e.addProperty("answer", ans == null ? null : text(ans, "text"));
+            e.addProperty("by", ans == null ? null : text(ans, "by"));
+            e.addProperty("note", qaNote.get(qid));
+            qa.add(e);
+        }
+        o.add("qa", qa);
+        com.google.gson.JsonArray cs = new com.google.gson.JsonArray();
+        for (String c : d.consents.split(",")) if (!c.isBlank()) cs.add(c);
+        o.add("consents", cs);
+        return o;
+    }
+
+    /** The MCP ticket of a question this panel asked through codewalk_ask, from the question's source; else null. */
+    private Integer mcpTicket(JsonObject q) {
+        String src = text(q, "source"), prefix = "idea-mcp:" + mcpNonce + ":";
+        if (!src.startsWith(prefix)) return null;
+        try { return Integer.valueOf(src.substring(prefix.length())); } catch (NumberFormatException e) { return null; }
+    }
+
+    // ---- commands
+    private void send(String cmd, JsonObject args) { send(cmd, args, null); }
+
+    private void send(String cmd, JsonObject args, String source) {
+        PlayerClient c = client;
+        if (c == null) { status.setText("Start a walk or attach to a player first"); return; }
+        long generation = connectionGeneration;
+        c.command(cmd, args, source).thenAccept(code -> {
+            if (code == null || code < 200 || code >= 300)
+                postForConnection(generation, () -> status.setText("Command " + cmd + " failed (" + code + ")"));
+        });
+    }
+
+    @Override public void dispose() {
+        disposed = true;
+        answerClock.stop();
+        if (project.getUserData(KEY) == this) project.putUserData(KEY, null);
+        idleTimer.stop();
+        if (client != null) client.stop();
+        client = null;
+        tasks.forEach(f -> f.cancel(true));                              // running answer CLIs
+        java.util.concurrent.Future<?> pt = primingTask; if (pt != null) pt.cancel(true);   // and a priming run (it kills its CLI)
+        if (running != null) { dev.arahet.idea.core.NativePlayer.kill(running); running = null; }  // at once: IDEA may exit before a pooled stop
+    }
+}
