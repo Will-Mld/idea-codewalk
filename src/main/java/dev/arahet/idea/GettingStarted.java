@@ -66,7 +66,7 @@ final class GettingStarted extends DialogWrapper {
         Questions, the code lines they point at, and new walks go to OpenAI or Anthropic through their CLI, under your
         own account. The plugin asks once for each of these. It has no telemetry. Details: PRIVACY.md in the plugin
         folder.</p>
-        <p>The full guide: <a href='https://github.com/Will-Mld/idea-codewalk/blob/main/README.md'>Codewalk for IntelliJ IDEA</a>.</p>
+        <p>The full guide: <a href='https://github.com/Will-Mld/idea-codewalk/blob/main/README.md'>Codewalk for IntelliJ IDEA</a>. Questions or bugs: <a href='https://github.com/Will-Mld/idea-codewalk/issues'>GitHub issues</a>.</p>
         </body></html>""";
 
     GettingStarted(Project project) {

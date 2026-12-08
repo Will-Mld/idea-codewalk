@@ -183,7 +183,14 @@ codewalk/LICENSE.md  PRIVACY.md  THIRD-PARTY-NOTICES.md
 `build.sh` takes Codewalk's source from `CODEWALK_REPO`, else the `codewalk/` submodule, else the folder one up.
 
 
+## Contact
+
+William Molodchenko, molodchw@gmail.com. Bug reports and questions about the plugin are also welcome as
+GitHub issues: https://github.com/Will-Mld/idea-codewalk/issues
+
 ## Licence
 
 Free to use for any purpose, commercial included. The source is available under the same terms as Codewalk
 (PolyForm Strict 1.0.0 with an additional permission, noncommercial). See [LICENSE.md](LICENSE.md).
+
+Copyright 2026 William Molodchenko (molodchw@gmail.com)
