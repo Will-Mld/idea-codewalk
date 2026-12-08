@@ -16,7 +16,7 @@ public final class CodewalkToolWindowFactory implements ToolWindowFactory, DumbA
         Content content = ContentFactory.getInstance().createContent(panel, "", false);
         content.setDisposer(panel);
         toolWindow.getContentManager().addContent(content);
-        // ⚙ in the tool window title opens Settings › Tools › Codewalk (Python, Azure, answers, T2 session)
+        // ⚙ in the tool window title opens Settings › Tools › Codewalk (Python, Azure, answers, Go deeper session)
         toolWindow.setTitleActions(java.util.List.of(new com.intellij.openapi.project.DumbAwareAction(
                 "Get Started", "Setup, the setup wizard and the sample walk (the welcome card)", com.intellij.icons.AllIcons.Actions.Help) {
             @Override public void actionPerformed(@NotNull com.intellij.openapi.actionSystem.AnActionEvent e) { panel.showWelcome(); }
@@ -27,7 +27,7 @@ public final class CodewalkToolWindowFactory implements ToolWindowFactory, DumbA
                 "Attach to a Running Player…", "Connect to a Codewalk player started outside the plugin (by port)", com.intellij.icons.AllIcons.Actions.Lightning) {
             @Override public void actionPerformed(@NotNull com.intellij.openapi.actionSystem.AnActionEvent e) { panel.promptAttach(); }
         }, new com.intellij.openapi.project.DumbAwareAction(
-                "Codewalk Settings", "Python, Azure voice, answer CLI and the T2 session", com.intellij.icons.AllIcons.General.Settings) {
+                "Codewalk Settings", "Python, Azure voice, answer CLI and the Go deeper session", com.intellij.icons.AllIcons.General.Settings) {
             @Override public void actionPerformed(@NotNull com.intellij.openapi.actionSystem.AnActionEvent e) {
                 com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, CodewalkConfigurable.class);
             }

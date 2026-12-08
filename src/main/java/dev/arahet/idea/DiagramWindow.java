@@ -248,8 +248,11 @@ final class DiagramWindow implements Disposable {
                 }
             } catch (NumberFormatException ignored) {}
         }
+        // review F1: 560 x 380 left the top strip's buttons no room and the diagram too small: larger, within the IDE window
         Rectangle o = owner != null ? owner.getBounds() : new Rectangle(0, 0, 1400, 900);
-        return new Rectangle(o.x + o.width / 2 - 300, o.y + 90, 560, 380);
+        int w = Math.max(com.intellij.util.ui.JBUI.scale(560), Math.min(com.intellij.util.ui.JBUI.scale(880), o.width - com.intellij.util.ui.JBUI.scale(80)));
+        int h = Math.max(com.intellij.util.ui.JBUI.scale(380), Math.min(com.intellij.util.ui.JBUI.scale(580), o.height - com.intellij.util.ui.JBUI.scale(160)));
+        return new Rectangle(o.x + (o.width - w) / 2, o.y + com.intellij.util.ui.JBUI.scale(90), w, h);
     }
 
     private void saveBounds() {

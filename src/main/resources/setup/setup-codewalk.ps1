@@ -224,4 +224,4 @@ Write-Host ''
 Write-Host 'Next, in IDEA:'
 Write-Host '  1. Codewalk panel > "Import the Result..." (or Settings > Tools > Codewalk > Import...). It lists every change first.'
 if ($voiceOn) { Write-Host '  2. Settings > Tools > Codewalk > Voice: paste your Azure Speech key, then Apply.' }
-if ($t2Value -ne 'none') { Write-Host '  The T2 session is set for the project where you press Import.' }
+if ($t2Value -ne 'none') { Write-Host '  The Go deeper session is set for the project where you press Import.' }

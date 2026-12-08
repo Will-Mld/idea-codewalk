@@ -70,7 +70,7 @@ public final class CodewalkMcpTools implements McpToolsProvider {
 
     static List<McpTool> tools() {
         return List.of(
-            tool("codewalk_status", "Codewalk: a snapshot of the walk in this project's Codewalk panel (player, editor follow, diagram, quick-answer session, T2, questions and answers, consents).",
+            tool("codewalk_status", "Codewalk: a snapshot of the walk in this project's Codewalk panel (player, editor follow, diagram, quick-answer session, Go deeper session, questions and answers, consents).",
                     false, "{}", Set.of(), (p, a) -> p.mcpStatus()),
             tool("codewalk_walks", "Codewalk: the walks this project's panel offers.", false, "{}", Set.of(), (p, a) -> {
                 JsonArray l = new JsonArray();
@@ -108,7 +108,7 @@ public final class CodewalkMcpTools implements McpToolsProvider {
                 if (q.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\t')) throw new Refused("question has control characters");
                 return checked(p.mcpAsk(q));
             }),
-            tool("codewalk_go_deeper", "Codewalk: send a question to this project's T2 session (like the Go deeper link). Needs a T2 session and an earlier Go deeper consent.",
+            tool("codewalk_go_deeper", "Codewalk: send a question to this project's Go deeper session (like the Go deeper link). Needs a Go deeper session and an earlier Go deeper consent.",
                     true, "{\"qid\":{\"type\":\"string\"}}", Set.of("qid"), (p, a) -> checked(p.mcpGoDeeper(a.id("qid")))),
             tool("codewalk_discuss", "Codewalk: stop and discuss (pause, then a note to the walk's author), like ✋ Discuss without its dialog.",
                     true, "{\"note\":{\"type\":\"string\",\"maxLength\":2000}}", Set.of(), (p, a) ->

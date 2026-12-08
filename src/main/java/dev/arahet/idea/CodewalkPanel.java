@@ -115,6 +115,10 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private String currentPhraseId, lastFollowedId, walkLoading, walkMissing, lastDiagramKey;
     private PlayerEvent.Phrase followAfterLoad;          // L1: a phrase that came while its walk (and so its root) was loading
     private String followNote, beforeFollowNote;         // L2: the status line's follow note, and what it replaced
+    private String discussNote, beforeDiscuss;           // E1: the Discuss note, and what it replaced
+    private boolean discussSeen;                         // the player has been in "discussing" since the note
+    private long discussSeq;                             // which Discuss request the note belongs to (review R2-02 #2)
+    private boolean welcomeByUser;                       // F4: the card was opened with ?, not shown by itself
     private WalkIndex walk;
     private dev.arahet.idea.core.NativePlayer.Running running;     // the player this panel started (null if attached)
     private final Map<String, String> qaNote = new HashMap<>();     // qid -> "answering…" / "failed: …"
@@ -172,14 +176,14 @@ final class CodewalkPanel extends JPanel implements Disposable {
         cont.addActionListener(e -> send("continue", null));
         cont.setVisible(false);
         compact(play); compact(cont);
-        JPanel nav1 = row(button("⏮", "prev-chapter", "Previous chapter"), button("◀◀", "prev-item", "Previous topic"), button("◀", "prev", "Previous phrase"), play,
+        JPanel nav1 = wrapRow(button("⏮", "prev-chapter", "Previous chapter"), button("◀◀", "prev-item", "Previous topic"), button("◀", "prev", "Previous phrase"), play,
                 button("▶", "next", "Next phrase"), button("▶▶", "next-item", "Next topic"), button("⏭", "next-chapter", "Next chapter"), cont);
         JButton discuss = small("✋ Discuss", "Stop & discuss", null);
         discuss.addActionListener(e -> stopAndDiscuss());
         speed.setSelectedItem("1");
         speed.addActionListener(e -> { if (!updatingCombos) { JsonObject a = new JsonObject(); a.addProperty("value", Double.parseDouble((String) speed.getSelectedItem())); send("speed", a); } });
         voice.addActionListener(e -> { if (!updatingCombos) { JsonObject a = new JsonObject(); a.addProperty("value", (String) voice.getSelectedItem()); send("voice", a); } });
-        JPanel nav3 = row(discuss, new JLabel("Speed"), speed, new JLabel("Voice"), voice);
+        JPanel nav3 = wrapRow(discuss, new JLabel("Speed"), speed, new JLabel("Voice"), voice);
         for (JComponent c : new JComponent[]{speed, voice}) c.setFont(c.getFont().deriveFont(c.getFont().getSize2D() - 1f));
 
         // toggles
@@ -195,7 +199,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
         diagram.addActionListener(e -> diagramToggled());
         go.setVisible(false);
         go.addActionListener(e -> { if (follow.isSelected() && follower.jumpPending()) setFollowNote(null); go.setVisible(follower.hasPending()); });
-        JPanel toggles = row(follow, diagram, go);
+        JPanel toggles = wrapRow(follow, diagram, go);
 
         // ask
         JButton askButton = new JButton("Ask");
@@ -276,6 +280,12 @@ final class CodewalkPanel extends JPanel implements Disposable {
         for (Component c : cs) p.add(c);
         return p;
     }
+    /** A row of buttons that wraps in a narrow panel instead of cutting the last ones off (review F3). */
+    private static JPanel wrapRow(Component... cs) {
+        JPanel p = new JPanel(new com.intellij.util.ui.WrapLayout(FlowLayout.LEFT, 4, 2));
+        for (Component c : cs) p.add(c);
+        return p;
+    }
     private static JComponent left(JComponent c) { c.setAlignmentX(Component.LEFT_ALIGNMENT); return c; }
     private JButton button(String label, String cmd, String tip) { return small(label, tip, () -> send(cmd, null)); }
 
@@ -303,7 +313,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 walks.removeAllItems();
                 String saved = props.getValue(KEY_WALK);
                 for (WalkCatalog.Entry e : list) { walks.addItem(e); if (e.file().toString().equals(saved)) walks.setSelectedItem(e); }
-                if (list.isEmpty()) status.setText("No walks in this project yet. Press ＋ to have Codex or Claude write one, or try the sample walk (? in the title bar: setup and the sample).");
+                if (list.isEmpty()) status.setText("No walks here yet: ＋ writes one; ? shows setup and the sample walk.");
             }, project.getDisposed());
         });
     }
@@ -525,6 +535,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
         go.setVisible(false);
         playerStatus = null; currentPhraseId = null; lastFollowedId = null; walkLoading = null; walkMissing = null; lastDiagramKey = null;
         followAfterLoad = null; followNote = null; beforeFollowNote = null;
+        discussNote = null; beforeDiscuss = null; discussSeen = false; discussSeq++;
         walk = null;                                       // M03: the next player may play another file with the same id
         play.setText("▶");
         diagramWindow.setPlaying(false);
@@ -557,6 +568,17 @@ final class CodewalkPanel extends JPanel implements Disposable {
             play.setToolTipText(isPlaying() ? "Pause" : "Play");
             diagramWindow.setPlaying(isPlaying());
             cont.setVisible(List.of("chapter-end", "discussing").contains(ev.status));
+            if (discussNote != null) {                                     // review E1: "press Continue" is done once it went on
+                // The player's "discussion" event says it took the Discuss; it carries the state at sending time, which
+                // is already "playing" if a Continue came right after (found by the IDE test: 2 ms apart, from MCP)
+                if ("discussing".equals(ev.status) || "discussion".equals(ev.type)) discussSeen = true;
+                if (discussSeen && !"discussing".equals(ev.status)) {
+                    String back = beforeDiscuss == null || beforeDiscuss.isBlank() ? " " : beforeDiscuss;
+                    if (discussNote.equals(status.getText())) status.setText(back);
+                    else if (discussNote.equals(beforeFollowNote)) beforeFollowNote = back;   // review R2 #2: a follow note hid it; clearing that must not bring it back
+                    discussNote = null; beforeDiscuss = null; discussSeen = false;
+                }
+            }
         }
         if (ev.chapterTitle != null) chapter.setText(ev.chapterTitle + (ev.itemTitle != null ? "  ·  " + ev.itemTitle : ""));
         if (ev.index >= 0 && ev.total > 0) { position.setText((ev.index + 1) + " / " + ev.total); lastIndex = ev.index; lastTotal = ev.total; }
@@ -737,6 +759,12 @@ final class CodewalkPanel extends JPanel implements Disposable {
      * follows cleanly or the held jump happens; then the status line gets back what the note replaced, unless
      * something else has written to it meanwhile.
      */
+    private void setDiscussNote(String note) {
+        if (discussNote == null || !discussNote.equals(status.getText())) beforeDiscuss = status.getText();
+        discussNote = note; discussSeen = false;
+        status.setText(note);
+    }
+
     private void setFollowNote(String note) {
         if (note != null) {
             if (followNote == null || !followNote.equals(status.getText())) beforeFollowNote = status.getText();
@@ -902,7 +930,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
         if (changed) renderQa();
     }
 
-    /** Answers a question with the configured CLI: quick (fresh, read-only) or deeper (resumes the project's T2 session). */
+    /** Answers a question with the configured CLI: quick (fresh, read-only) or deeper (resumes the project's Go deeper session). */
     private void answer(JsonObject q, boolean deeper) { answer(q, deeper, false); }
 
     /** {@code automatic}: started by a reconnect, not by the user; then a "Not now" given earlier this session is kept. */
@@ -915,8 +943,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
         CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
         String provider = deeper ? pd.t2Provider : d.quickProvider;
         String fail = null;
-        if (provider == null || "none".equals(provider)) fail = deeper ? "No T2 session set (⚙ settings › T2)" : null;
-        else if (deeper && pd.t2Session.isBlank()) fail = "No T2 session id set (⚙ settings › T2)";
+        if (provider == null || "none".equals(provider)) fail = deeper ? "No Go deeper session set (⚙ settings › Go deeper session)" : null;
+        else if (deeper && pd.t2Session.isBlank()) fail = "No Go deeper session id set (⚙ settings › Go deeper session)";
         dev.arahet.idea.core.AnswerCli.Kind kind = "codex".equals(provider) ? dev.arahet.idea.core.AnswerCli.Kind.CODEX : dev.arahet.idea.core.AnswerCli.Kind.CLAUDE;
         String consentKey = Consent.answerKey(deeper, provider);
         boolean quiet = mcpQuietCall || mcpTicket(q) != null || (automatic && mcpConnection);   // review MCP-01 P1
@@ -937,7 +965,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
         String model = deeper ? pd.t2Model : (kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX ? d.codexModel : d.claudeModel);
         String effort = kind != dev.arahet.idea.core.AnswerCli.Kind.CODEX ? null : deeper ? pd.t2Effort : d.codexEffort;
         String session = deeper ? pd.t2Session : null;
-        String label = (deeper ? "T2 " + provider + " (" + pd.t2Session + ")" : provider + " quick");
+        String label = (deeper ? "Go deeper: " + provider + " (" + pd.t2Session + ")" : provider + " quick");
         JsonObject ctx = q.has("context") && q.get("context").isJsonObject() ? q.getAsJsonObject("context") : new JsonObject();
         String phraseText = text(ctx, "phraseText");
         JsonObject code = ctx.has("code") && ctx.get("code").isJsonObject() ? ctx.getAsJsonObject("code") : null;
@@ -1014,7 +1042,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
                     if (!r.ok()) {
                         String err = r.error() == null ? "" : r.error();
                         if (deeper && kind == dev.arahet.idea.core.AnswerCli.Kind.CLAUDE && wsl == null && err.contains("No conversation found"))
-                            err += SystemInfo.isWindows ? ". If this session was made by Claude in WSL, enter its distro in ⚙ › T2 › WSL distro (e.g. Ubuntu-24.04)" : "";
+                            err += SystemInfo.isWindows ? ". If this session was made by Claude in WSL, enter its distro in ⚙ › Go deeper session › WSL distro (e.g. Ubuntu-24.04)" : "";
                         qaNote.put(qid, label + " failed: " + err); renderQa(); return;
                     }
                     qaNote.remove(qid);
@@ -1055,7 +1083,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
                     : "none".equals(CodewalkSettings.get().getState().quickProvider) ? "No answerer set: choose Codex or Claude in ⚙ › Quick answers, or use Go deeper."
                     : "waiting for an answer…")).append("</span>");
             if (ans != null && note != null) html.append("<br><span style='color:gray'>").append(esc(note)).append("</span>");
-            html.append("<br><a href='deeper:").append(esc(qid)).append("'>Go deeper (T2)</a>");
+            html.append("<br><a href='deeper:").append(esc(qid)).append("'>Go deeper</a>");
             html.append("</p>");
         }
         qa.setText(html.append("</body></html>").toString());
@@ -1076,8 +1104,26 @@ final class CodewalkPanel extends JPanel implements Disposable {
         String note = Messages.showInputDialog(project, "What should the walk's author change or explain? (optional)", "Stop & Discuss", null);
         if (note == null) { status.setText("Paused. Press ▶ to continue"); return; }
         JsonObject a = new JsonObject(); a.addProperty("note", note.strip());
-        send("discuss", a);
-        status.setText(note.isBlank() ? "Discussing: press Continue to go on" : "Note sent to the walk's author; press Continue to go on");
+        sendDiscuss(a, note.isBlank() ? "Discussing: press Continue to go on" : "Note sent to the walk's author; press Continue to go on");
+    }
+
+    /** Sends discuss and shows its note; if the player refuses (HTTP 200, ok false), says why instead (review R2 #4). */
+    private void sendDiscuss(JsonObject args, String note) {
+        PlayerClient c = client;
+        if (c == null) { status.setText("Start a walk or attach to a player first"); return; }
+        long generation = connectionGeneration;
+        setDiscussNote(note);
+        long seq = ++discussSeq;                                 // a later Discuss (or a disconnect) makes this reply stale
+        c.commandReply("discuss", args, null).thenAccept(reply -> {
+            if (reply.get("ok").getAsBoolean()) return;
+            String why = reply.has("error") && reply.get("error").isJsonPrimitive() ? reply.get("error").getAsString() : "refused";
+            postForConnection(generation, () -> {
+                if (seq != discussSeq || !note.equals(discussNote)) return;
+                if (note.equals(status.getText())) status.setText("Discuss didn't start: " + why);
+                else if (note.equals(beforeFollowNote)) beforeFollowNote = beforeDiscuss;
+                discussNote = null; beforeDiscuss = null; discussSeen = false;
+            });
+        });
     }
 
     // ---- entry points for the MCP tools (CodewalkMcpTools). EDT. Same code paths as the buttons; never a dialog.
@@ -1160,7 +1206,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
         JsonObject q = questions.get(qid);
         if (q == null) return err("no question " + qid);
         CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
-        if ("none".equals(pd.t2Provider) || pd.t2Session.isBlank()) return err("no T2 session set (⚙ settings › T2)");
+        if ("none".equals(pd.t2Provider) || pd.t2Session.isBlank()) return err("no Go deeper session set (⚙ settings › Go deeper session)");
         if (!CodewalkSettings.get().hasConsent(Consent.answerKey(true, pd.t2Provider)))
             return err("consent needed: " + Consent.answerKey(true, pd.t2Provider) + " (use Go deeper once in the panel)");
         mcpQuietCall = true;
@@ -1172,8 +1218,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
     JsonObject mcpDiscuss(String note) {
         if (client == null) return err("not connected");
         if (isPlaying()) send("pause", null);
-        JsonObject a = new JsonObject(); a.addProperty("note", note.strip()); send("discuss", a);
-        status.setText("Discussing (MCP): press Continue to go on");
+        JsonObject a = new JsonObject(); a.addProperty("note", note.strip());
+        sendDiscuss(a, "Discussing (MCP): press Continue to go on");
         JsonObject r = new JsonObject(); r.addProperty("queued", true);
         return r;
     }
@@ -1204,6 +1250,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
 
     /** The "?" in the title bar: the welcome card with setup, the setup wizard and the sample walk. */
     void showWelcome() {
+        welcomeByUser = true;
         com.intellij.ide.util.PropertiesComponent.getInstance().setValue(WelcomeCard.KEY_HIDDEN, false, false);
         welcome.refresh();
         showCenter(true);
@@ -1212,6 +1259,13 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private void hideWelcome() {
         com.intellij.ide.util.PropertiesComponent.getInstance().setValue(WelcomeCard.KEY_HIDDEN, true, false);
         showCenter(false);
+        welcomeByUser = false;
+        // review F4: the hidden flag is application-wide, so other windows that show the card by themselves hide it now
+        // too; a card the user opened there with ? stays until it is hidden there
+        for (Project p : com.intellij.openapi.project.ProjectManager.getInstance().getOpenProjects()) {
+            CodewalkPanel other = p == project || p.isDisposed() ? null : p.getUserData(KEY);
+            if (other != null && !other.disposed && other.welcomeShown && !other.welcomeByUser) other.showCenter(false);
+        }
     }
 
     private void showCenter(boolean welcomeCard) {

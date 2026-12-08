@@ -46,6 +46,7 @@ EXTRA = Path(__file__).resolve().parent / "starter-chapter"     # the quick-star
 NOTE = ("> **About this folder.** A read-only copy of codewalk's own source, here only so the sample walk has code to "
         "show. Nothing runs it: the Codewalk plugin uses its own engine. The project itself: "
         "https://github.com/Will-Mld/arahet\n\n")
+ISSUES = "https://github.com/Will-Mld/idea-codewalk/issues"
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 ALLOWED_EMAILS: set[str] = set()   # the public contact address goes here once it exists
 DOCS_REQUIRED = ("README.md", "AGENTS.md", "CLAUDE.md")
@@ -183,6 +184,7 @@ def build(kit: Path, docs: Path, python: str) -> None:
         shutil.copy2(REPO / rel, sample / rel)
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     readme = re.sub(r"\s*\(" + EMAIL.pattern + r"\)", "", readme)          # "Copyright … (address)" -> "Copyright …"
+    readme = re.sub(r"contact: " + EMAIL.pattern, "contact: " + ISSUES, readme)  # B6: the plugin points to GitHub, not the address
     (sample / "README.md").write_text(NOTE + readme, encoding="utf-8", newline="\n")
     shutil.copy2(REPO / "LICENSE", sample / "LICENSE")
 

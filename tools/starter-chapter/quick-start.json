@@ -142,7 +142,7 @@
           },
           {
             "id": "q.p15",
-            "text": "T2 session: the longer-running session that Go deeper asks, set for each project. A Codex thread gets the question as a turn; a Claude session answers in a forked copy, so the session itself never changes.",
+            "text": "Go deeper session: the longer-running session that Go deeper asks, set for each project. A Codex thread gets the question as a turn; a Claude session answers in a forked copy, so the session itself never changes.",
             "diagram": "q2-settings",
             "diagramComponents": [
               "t2"
@@ -198,7 +198,7 @@
           },
           {
             "id": "q.p21",
-            "text": "For Go deeper, set the T2 session for this project: choose Claude or Codex and paste the session, a Claude Code session id or a Codex thread id or name. For a Claude session in WSL, also name its distro exactly.",
+            "text": "For Go deeper, set the Go deeper session for this project: choose Claude or Codex and paste the session, a Claude Code session id or a Codex thread id or name. For a Claude session in WSL, also name its distro exactly.",
             "diagram": "q2-settings",
             "diagramComponents": [
               "t2"
@@ -222,7 +222,7 @@
           },
           {
             "id": "q.p23",
-            "text": "Here, press Import and pick that file. Codewalk lists every change it would make and imports only when you agree. It is saved at once, program paths missing on this machine are detected again, and the T2 session is set for this project.",
+            "text": "Here, press Import and pick that file. Codewalk lists every change it would make and imports only when you agree. It is saved at once, program paths missing on this machine are detected again, and the Go deeper session is set for this project.",
             "diagram": "q2-settings",
             "diagramComponents": [
               "file"

@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.concurrent.CompletableFuture;
@@ -110,17 +111,46 @@ public final class PlayerClient {
     /** {@code source}: what the player records as the command's origin (e.g. on a question); null or malformed = "idea-plugin". */
     public CompletableFuture<Integer> command(String cmd, com.google.gson.JsonObject args, String source) {
         if (cmd == null || !COMMANDS.contains(cmd)) return CompletableFuture.completedFuture(-2);
+        return http.sendAsync(commandRequest(cmd, args, source), HttpResponse.BodyHandlers.discarding())
+                .thenApply(HttpResponse::statusCode)
+                .exceptionally(e -> -1);
+    }
+
+    /**
+     * As {@link #command(String, com.google.gson.JsonObject, String)}, with the player's reply: a refused command
+     * answers HTTP 200 with {"ok": false, "error": …}. Completes with {ok, error?, httpStatus} and never fails.
+     */
+    public CompletableFuture<com.google.gson.JsonObject> commandReply(String cmd, com.google.gson.JsonObject args, String source) {
+        if (cmd == null || !COMMANDS.contains(cmd)) return CompletableFuture.completedFuture(reply(-2, null));
+        return http.sendAsync(commandRequest(cmd, args, source), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                .thenApply(r -> reply(r.statusCode(), r.body()))
+                .exceptionally(e -> reply(-1, null));
+    }
+
+    private static com.google.gson.JsonObject reply(int code, String body) {
+        com.google.gson.JsonObject o = null;
+        try { if (body != null) o = com.google.gson.JsonParser.parseString(body).getAsJsonObject(); } catch (RuntimeException ignored) { }
+        if (o == null) o = new com.google.gson.JsonObject();
+        // Accepted only on an explicit "ok": true (review R2-02 #3: an empty or broken reply is not an acceptance)
+        com.google.gson.JsonElement said = o.get("ok");
+        boolean parsed = said != null && said.isJsonPrimitive() && said.getAsJsonPrimitive().isBoolean();
+        boolean ok = code >= 200 && code < 300 && parsed && said.getAsBoolean();
+        o.addProperty("ok", ok);
+        o.addProperty("httpStatus", code);
+        if (!ok && !o.has("error"))
+            o.addProperty("error", code == -1 ? "the player can't be reached" : code >= 200 && code < 300 ? "no valid reply from the player" : "HTTP " + code);
+        return o;
+    }
+
+    private HttpRequest commandRequest(String cmd, com.google.gson.JsonObject args, String source) {
         com.google.gson.JsonObject body = new com.google.gson.JsonObject();
         body.addProperty("cmd", cmd);
         if (args != null) body.add("args", args);
         body.addProperty("source", source != null && SOURCE.matcher(source).matches() ? source : "idea-plugin");
-        HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl() + "api/cmd"))
+        return HttpRequest.newBuilder(URI.create(baseUrl() + "api/cmd"))
                 .timeout(Duration.ofSeconds(10))
                 .header("X-Codewalk", "1").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
-        return http.sendAsync(req, HttpResponse.BodyHandlers.discarding())
-                .thenApply(HttpResponse::statusCode)
-                .exceptionally(e -> -1);
     }
 
     /** GETs a player resource (e.g. /diagram/x.svg) as text; null on failure. Blocking: call off the EDT. */

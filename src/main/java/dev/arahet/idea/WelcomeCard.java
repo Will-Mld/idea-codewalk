@@ -34,6 +34,7 @@ import java.util.List;
  */
 final class WelcomeCard extends JPanel implements Scrollable {
     static final String KEY_HIDDEN = "codewalk.welcome.hidden";     // application level
+    static final String ISSUES = "https://github.com/Will-Mld/idea-codewalk/issues";
 
     private record Status(Icon icon, String text) {}
 
@@ -81,6 +82,12 @@ final class WelcomeCard extends JPanel implements Scrollable {
         add(gap());
         add(buttons(button("Hide This Card", onHide)));
         add(text("The ? in the panel's title bar brings it back."));
+        JPanel help = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 0));      // the GitHub contact, as in the Setup Guide
+        help.setOpaque(false);
+        help.setBorder(JBUI.Borders.empty(2, 0));
+        help.add(new JBLabel("Questions or bugs:"));
+        help.add(new com.intellij.ui.components.BrowserLink("GitHub issues", ISSUES));
+        add(help);
         for (Component c : getComponents()) ((JComponent) c).setAlignmentX(Component.LEFT_ALIGNMENT);
         refresh();
     }
@@ -126,7 +133,7 @@ final class WelcomeCard extends JPanel implements Scrollable {
         boolean claudeT2 = "claude".equals(p.t2Provider);
         java.util.List<String> distros = claudeT2 && !p.t2Wsl.isBlank() && SystemInfo.isWindows ? dev.arahet.idea.core.Wsl.installed(10) : null;
         Status deeperS = "none".equals(p.t2Provider) || p.t2Session.isBlank()
-                ? bad("Go deeper: no T2 session for this project.")
+                ? bad("Go deeper: no session set for this project.")
                 : distros != null && dev.arahet.idea.core.Wsl.match(p.t2Wsl, distros) == null
                 ? bad("Go deeper: WSL distribution \"" + p.t2Wsl.strip() + "\" is not installed here"
                         + (distros.isEmpty() ? "." : " (installed: " + String.join(", ", distros) + ").") + " Choose it in Settings.")

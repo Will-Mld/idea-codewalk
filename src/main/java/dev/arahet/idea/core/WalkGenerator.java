@@ -89,7 +89,7 @@ public final class WalkGenerator {
              .replace("`prompts/discuss-and-amend.md`", "`" + engine.resolve("prompts").resolve("discuss-and-amend.md") + "`");
         String render = s.plantumlJar() == null || s.java() == null
                 ? "PlantUML is not available on this machine: write the .puml sources, leave `svg` out of `diagrams`, and say so in your report."
-                : "Render diagrams with: " + call(quote(s.java()) + " -Djava.awt.headless=true -jar " + quote(s.plantumlJar())
+                : "Render diagrams with: " + call(quote(s.java()) + " " + RENDER_OPTIONS + " -jar " + quote(s.plantumlJar())
                   + " -tsvg -o svg walks/" + s.walkName() + "/assets/*.puml") + "  (run it in the project root).";
         p = p.replace("(`java -jar plantuml.jar -tsvg -o svg assets/*.puml`)", "(see \"This machine\" below)");
         StringBuilder out = new StringBuilder(p).append("\n\n---\n\n## This machine (filled in by Codewalk)\n")
@@ -118,7 +118,7 @@ public final class WalkGenerator {
         List<String> cmd = new ArrayList<>();
         String lower = exe.toLowerCase(Locale.ROOT);
         boolean viaCmd = lower.endsWith(".cmd") || lower.endsWith(".bat");
-        if (viaCmd) { cmd.add("cmd.exe"); cmd.add("/c"); }
+        if (viaCmd) cmd.addAll(AnswerCli.CMD_PREFIX);
         cmd.add(exe);
         if (kind == AnswerCli.Kind.CLAUDE) {
             // review P1: no shell for Claude; acceptEdits keeps its writes inside the working folder (the project)
@@ -140,7 +140,7 @@ public final class WalkGenerator {
     public static Process start(List<String> command, Path project, String prompt, Path log) throws IOException {
         Files.createDirectories(log.getParent());
         ProcessBuilder pb = new ProcessBuilder(command).directory(project.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
-        ProcessEnv.apply(pb.environment(), command.get(command.get(0).equalsIgnoreCase("cmd.exe") ? 2 : 0));
+        ProcessEnv.apply(pb.environment(), command.get(AnswerCli.exeIndex(command)));
         Process p = pb.start();
         try (var in = p.getOutputStream()) { in.write(prompt.getBytes(StandardCharsets.UTF_8)); }
         catch (IOException e) { p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly(); throw e; }
@@ -221,6 +221,13 @@ public final class WalkGenerator {
     }
 
     private static String quote(String s) { return s.contains(" ") ? "\"" + s + "\"" : s; }
+
+    /**
+     * The Java options in the agent's own PlantUML command, quoted: Windows PowerShell (where Codex runs commands) splits
+     * an unquoted -Djava.awt.headless=true at the first dot ("Could not find or load main class .awt.headless=true").
+     * Quotes are fine in PowerShell, cmd.exe and sh. SANDBOX as in render(): no local includes or URLs (review F2).
+     */
+    static final String RENDER_OPTIONS = "\"-Djava.awt.headless=true\" \"-DPLANTUML_SECURITY_PROFILE=SANDBOX\"";
 
     static final boolean WINDOWS = java.io.File.separatorChar == '\\';
 

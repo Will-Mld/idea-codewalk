@@ -52,7 +52,7 @@ public final class AnswerCli {
         List<String> cmd = new ArrayList<>();
         String lower = exe.toLowerCase(Locale.ROOT);
         boolean viaCmd = lower.endsWith(".cmd") || lower.endsWith(".bat");
-        if (viaCmd) { cmd.add("cmd.exe"); cmd.add("/c"); }
+        if (viaCmd) cmd.addAll(CMD_PREFIX);
         cmd.add(exe);
         cmd.addAll(List.of("exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", workDir.toString()));
         if (notBlank(model)) cmd.addAll(List.of("-m", model.trim()));
@@ -99,6 +99,60 @@ public final class AnswerCli {
         Result(boolean ok, String text, String error, long ms) { this(ok, text, error, ms, ""); }
     }
 
+    private static final java.util.regex.Pattern UUID_LIKE = java.util.regex.Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+    /**
+     * Review E2: a Go deeper session that Codex doesn't know. The Codex app refuses an unknown thread, but resumed
+     * directly ({@code codex exec resume <x> -}) Codex starts a new, empty session and answers from it, without any of
+     * the session's context, and nothing says so. So it is checked before anything runs: a thread id or name in
+     * session_index.jsonl, or a thread id with a rollout file under sessions/ or archived_sessions/ (file names only).
+     * Returns why the session is unknown, or null when it is known or can't be checked here (no Codex folder, a read
+     * error, an index line that isn't a whole entry).
+     */
+    public static String codexSessionMissing(String session, String codexHome, String userHome) {
+        Path home = codexHome != null && !codexHome.isBlank() ? Path.of(codexHome) : userHome == null ? null : Path.of(userHome, ".codex");
+        if (home == null || session == null || session.isBlank() || !Files.isDirectory(home)) return null;
+        String s = session.trim();
+        boolean checked = false;
+        Path index = home.resolve("session_index.jsonl");
+        if (Files.isRegularFile(index)) {
+            checked = true;
+            try (var lines = Files.lines(index, StandardCharsets.UTF_8)) {      // Java opens it shared: Codex can still replace it
+                for (String l : (Iterable<String>) lines::iterator) {
+                    Boolean names = indexNames(l, s);
+                    if (names == null) return null;                     // a line that isn't a whole entry: can't tell
+                    if (names) return null;
+                }
+            } catch (IOException | java.io.UncheckedIOException e) { return null; }
+        }
+        if (UUID_LIKE.matcher(s).matches()) {
+            String tail = s.toLowerCase(Locale.ROOT) + ".jsonl";
+            for (String dir : List.of("sessions", "archived_sessions")) {
+                Path root = home.resolve(dir);
+                if (!Files.isDirectory(root)) continue;
+                checked = true;
+                try (var files = Files.walk(root, 4)) {
+                    if (files.anyMatch(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(tail))) return null;
+                } catch (IOException | java.io.UncheckedIOException e) { return null; }
+            }
+        }
+        return checked ? "Codex has no session \"" + s + "\" (no thread with that id or name in " + home + ")" : null;
+    }
+
+    /**
+     * Whether an index line names the session; null (can't tell) for a line that isn't a whole index entry: a half
+     * written or damaged line might be the session's own, and its name may be cut or escaped (reviews R2-01 #3, R2-02 #1).
+     */
+    private static Boolean indexNames(String line, String s) {
+        if (line.isBlank()) return false;
+        try {
+            com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(line).getAsJsonObject();
+            String id = PlayerEvent.str(o, "id");
+            if (id == null) return null;
+            return s.equals(id) || s.equals(PlayerEvent.str(o, "thread_name"));
+        } catch (RuntimeException e) { return null; }
+    }
+
     /** The Codex app's background service address, if the app's control socket exists (CODEX_HOME or ~/.codex). */
     public static String codexAppAddress(String codexHome, String userHome) {
         Path home = codexHome != null && !codexHome.isBlank() ? Path.of(codexHome) : userHome == null ? null : Path.of(userHome, ".codex");
@@ -127,7 +181,7 @@ public final class AnswerCli {
             if (r.workDir() != null) cmd.addAll(List.of("--cd", r.workDir().toString()));
             cmd.addAll(List.of("--exec", "bash", "-lc", "set -f; exec claude $@", "bash"));
         } else {
-            if (viaCmd) { cmd.add("cmd.exe"); cmd.add("/c"); }
+            if (viaCmd) cmd.addAll(CMD_PREFIX);
             cmd.add(exe);
         }
         int first = cmd.size();
@@ -175,12 +229,28 @@ public final class AnswerCli {
     private static final java.util.regex.Pattern CMD_UNSAFE = java.util.regex.Pattern.compile("[\"%!^&|<>\\p{Cntrl}]");
 
     /**
+     * How a .cmd/.bat CLI is started. /d: no AutoRun commands; "call": the command line never starts with a quote. With a
+     * plain "cmd.exe /c", a quoted program path plus any other quoted argument (both have spaces when the Windows user
+     * name has one) makes cmd.exe strip the first and the last quote and fail: "'C:\Users\John' is not recognized"
+     * (review E3). call reads the line a second time, which is safe because checkCmdSafe refuses % ^ and quotes.
+     */
+    public static final List<String> CMD_PREFIX = List.of("cmd.exe", "/d", "/c", "call");
+
+    /** Where the program itself is in a command line: after CMD_PREFIX, or first. */
+    public static int exeIndex(List<String> cmd) { return !cmd.isEmpty() && cmd.get(0).equalsIgnoreCase("cmd.exe") ? CMD_PREFIX.size() : 0; }
+
+    /**
      * Arguments of a .cmd/.bat CLI are parsed again by cmd.exe, where &amp; | &lt; &gt; ^ % ! and " change the meaning
      * (review: a session name like "x&amp;calc" would run calc). Those characters are refused; spaces, accents and
      * brackets are fine (Java quotes such arguments). The prompt goes on stdin and is never parsed by cmd.exe.
      */
     static void checkCmdSafe(List<String> cmd) {
-        for (int i = 3; i < cmd.size(); i++)
+        // The program path too (review R2 #1): Java leaves a path without spaces unquoted, so & | < > in it would split
+        // the command line, and "call" reads the line a second time (% ^).
+        String exe = cmd.get(exeIndex(cmd));
+        if (CMD_UNSAFE.matcher(exe).find())
+            throw new IllegalArgumentException("The program path \"" + exe + "\" can't be run through cmd.exe: avoid \" % ! ^ & | < > in it");
+        for (int i = exeIndex(cmd) + 1; i < cmd.size(); i++)
             if (cmd.get(i).isEmpty() || CMD_UNSAFE.matcher(cmd.get(i)).find())
                 throw new IllegalArgumentException("\"" + cmd.get(i) + "\" can't be passed safely to a .cmd program: avoid \" % ! ^ & | < >");
     }
@@ -194,18 +264,33 @@ public final class AnswerCli {
     }
 
     /**
-     * Runs the request. A Codex T2 goes through the Codex app when its service is there; if that can't connect (the
-     * app is closed, an old socket file), the session is resumed directly instead.
+     * Runs the request. A Codex Go deeper session goes through the Codex app when its service is there; if that can't
+     * connect (the app is closed, an old socket file), the session is resumed directly instead. A session Codex doesn't
+     * know is refused first, before anything runs (review E2).
      */
     public static Result run(Request r) {
         boolean app = r.kind() == Kind.CODEX && r.session() != null && !r.session().isBlank() && notBlank(r.codexApp());
-        if (!app) return runOnce(r);
+        if (!app) return runDirect(r);
         Result viaApp = runOnce(r);
         if (viaApp.ok()) return new Result(true, viaApp.text(), null, viaApp.ms(), "via the Codex app");
         if (viaApp.ms() > 30_000 || "cancelled".equals(viaApp.error())) return viaApp;   // it ran and failed: don't run twice
-        Result direct = runOnce(r.direct());
+        Result direct = runDirect(r.direct());
         if (direct.ok()) return direct;
         return new Result(false, null, "through the Codex app: " + viaApp.error() + "; directly: " + direct.error(), viaApp.ms() + direct.ms());
+    }
+
+    /**
+     * A run without the Codex app. Resumed directly, a Codex session Codex doesn't know becomes a new, empty one that
+     * answers without the session's context (review E2), so such a session is refused first. The app refuses an
+     * unknown thread itself, so this check is only made here.
+     */
+    private static Result runDirect(Request r) {
+        if (r.kind() == Kind.CODEX && r.session() != null && !r.session().isBlank() && !r.ownSession()) {
+            String test = System.getProperty("codewalk.codexHome");   // the isolated tests' Codex folder, never set otherwise
+            String missing = codexSessionMissing(r.session(), test != null ? test : System.getenv("CODEX_HOME"), System.getProperty("user.home"));
+            if (missing != null) return new Result(false, null, missing + ". Check Settings › Tools › Codewalk › Go deeper session.", 0);
+        }
+        return runOnce(r);
     }
 
     private static Result runOnce(Request r) {

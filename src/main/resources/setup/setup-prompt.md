@@ -27,7 +27,7 @@ Steps
       installed and signed in.
    b. Whether walks are narrated with Azure Speech (yes or no). If yes, the Azure region of my Speech resource
       (lower-case letters and digits, default westus2). Remind me that I paste the key myself later.
-   c. Whether to set a T2 session for "Go deeper": none; a Claude Code session id (a UUID; the file names under
+   c. Whether to set a Go deeper session (the session "Go deeper" asks): none; a Claude Code session id (a UUID; the file names under
       ~/.claude/projects/<project>/ are session ids); or a Codex session id or the thread name the Codex app shows.
       On Windows, for a Claude session that lives in WSL, ask for the distro and check it against `wsl -l -q`
       (its output is UTF-16: remove the NUL characters); use the name exactly as listed.
@@ -56,6 +56,6 @@ Steps
    `winget install Python.Python.3.13`, `npm install -g @openai/codex` then `codex login`,
    `npm install -g @anthropic-ai/claude-code` then run `claude` once), and what I do next in IDEA:
    - open the Codewalk panel and press "Import the Result..." (or Settings > Tools > Codewalk > Import...). Import
-     lists every change before applying it; settings the file leaves out stay as they are; the T2 session is set for
+     lists every change before applying it; settings the file leaves out stay as they are; the Go deeper session is set for
      the project where I press Import;
    - if I chose narration: paste the Azure Speech key in Settings > Tools > Codewalk > Voice, then Apply.

@@ -308,6 +308,48 @@ public final class CoreChecks {
         AnswerCli.Result rc = AnswerCli.run(new AnswerCli.Request(AnswerCli.Kind.CLAUDE, fakeClaude.toString(), "", null, bin, "question", null, java.time.Duration.ofSeconds(10)));
         AnswerCli.Result rx = AnswerCli.run(new AnswerCli.Request(AnswerCli.Kind.CODEX, fakeCodex.toString(), "", null, bin, "question", null, java.time.Duration.ofSeconds(10)));
         check("cli: answers read from stdout (claude) and the -o file (codex)", rc.ok() && "claude says hi".equals(rc.text()) && rx.ok() && "codex says hi".equals(rx.text()));
+        if (WIN) {      // review E3, the real path: a .cmd CLI in a folder with a space, with a working folder with a space
+            java.nio.file.Path spaced = java.nio.file.Files.createDirectories(bin.resolve("cli dir with space"));
+            java.nio.file.Path work = java.nio.file.Files.createDirectories(bin.resolve("project with space"));
+            java.nio.file.Path sc = spaced.resolve("codex.cmd");
+            java.nio.file.Files.copy(fakeCodex, sc);
+            AnswerCli.Result rs = AnswerCli.run(new AnswerCli.Request(AnswerCli.Kind.CODEX, sc.toString(), "", "low", work, "question", null, java.time.Duration.ofSeconds(10)));
+            java.nio.file.Path last = work.resolve("last message.txt");
+            Process gp = WalkGenerator.start(WalkGenerator.command(AnswerCli.Kind.CODEX, sc.toString(), "", null, work, last), work, "prompt", work.resolve("log dir").resolve("gen.log"));
+            boolean genOk = gp.waitFor(20, TimeUnit.SECONDS) && gp.exitValue() == 0 && java.nio.file.Files.isRegularFile(last)
+                    && java.nio.file.Files.readString(last).contains("codex says hi");
+            check("cli (Windows, real run): a .cmd CLI in a folder with a space answers, with a working folder with a space; New walk starts it the same way (E3)",
+                    rs.ok() && "codex says hi".equals(rs.text()) && genOk);
+            if (!rs.ok()) System.out.println("  quick answer: " + rs.error());
+        } else System.out.println("SKIP cli: the cmd.exe run with spaced paths is Windows-only");
+        // review E2: a Go deeper session Codex doesn't know is refused before anything runs
+        java.nio.file.Path cxHome = java.nio.file.Files.createTempDirectory("codexhome");
+        String sid = "7e57a004-0000-7000-8000-000000000004";
+        java.nio.file.Files.createDirectories(cxHome.resolve("sessions/2026/12/08"));
+        java.nio.file.Files.writeString(cxHome.resolve("sessions/2026/12/08/rollout-2026-12-08T12-00-00-" + sid + ".jsonl"), "");
+        java.nio.file.Files.writeString(cxHome.resolve("session_index.jsonl"),
+                "{\"id\":\"01a00000-0000-7000-8000-000000000001\",\"thread_name\":\"Codewalk deep dive\",\"updated_at\":\"2026-12-08T18:00:00Z\"}\n\n");
+        java.nio.file.Path cxBroken = java.nio.file.Files.createTempDirectory("codexhome-broken");   // a damaged or half written entry
+        java.nio.file.Files.writeString(cxBroken.resolve("session_index.jsonl"),
+                "{\"id\":\"01a00000-0000-7000-8000-000000000001\",\"thread_name\":\"Codewalk deep dive\"}\n{\"id\":\"01a00000-0000-7000-8000-000000000002\",\"thread_name\":\"History re");
+        String unknown = AnswerCli.codexSessionMissing("7777777777777777777777", cxHome.toString(), null);
+        check("deeper: a Codex session that Codex doesn't know is named as unknown; known ids (rollout or index) and thread names pass; no Codex folder or an index line that isn't a whole entry = not checked (E2, R2 #3)",
+                AnswerCli.codexSessionMissing(sid, cxHome.toString(), null) == null
+                && AnswerCli.codexSessionMissing("Codewalk deep dive", cxHome.toString(), null) == null
+                && AnswerCli.codexSessionMissing("01a00000-0000-7000-8000-000000000001", cxHome.toString(), null) == null
+                && unknown != null && unknown.contains("7777777777777777777777")
+                && AnswerCli.codexSessionMissing("7e57a004-0000-7000-8000-00000000dead", cxHome.toString(), null) != null
+                && AnswerCli.codexSessionMissing("anything", cxHome.resolve("no-such").toString(), null) == null
+                && AnswerCli.codexSessionMissing("History review", cxBroken.toString(), null) == null);   // R2-01 #3, R2-02 #1: a line that isn't a whole entry = can't tell
+        java.nio.file.Path marker = bin.resolve("ran.txt"), markCli = bin.resolve("mark" + ext);
+        java.nio.file.Files.writeString(markCli, WIN ? "@echo off\r\necho ran>\"" + marker + "\"\r\n" : "#!/bin/sh\necho ran > '" + marker + "'\n");
+        markCli.toFile().setExecutable(true);
+        System.setProperty("codewalk.codexHome", cxHome.toString());
+        AnswerCli.Result r2;
+        try { r2 = AnswerCli.run(new AnswerCli.Request(AnswerCli.Kind.CODEX, markCli.toString(), "", null, bin, "q", "7777777777777777777777", java.time.Duration.ofSeconds(10))); }
+        finally { System.clearProperty("codewalk.codexHome"); }
+        check("deeper: run() refuses an unknown Codex session with a pointer to the setting, and never starts Codex (E2)",
+                !r2.ok() && r2.error() != null && r2.error().contains("Codex has no session") && r2.error().contains("Go deeper session") && !java.nio.file.Files.exists(marker));
         java.nio.file.Path slowCli = bin.resolve("slow" + ext); java.nio.file.Files.writeString(slowCli, WIN ? "@ping -n 6 127.0.0.1 >nul\r\n" : "#!/bin/sh\nsleep 5\n"); slowCli.toFile().setExecutable(true);
         AnswerCli.Result rt = AnswerCli.run(new AnswerCli.Request(AnswerCli.Kind.CLAUDE, slowCli.toString(), "", null, bin, "q", null, java.time.Duration.ofMillis(700)));
         check("cli: timeout reported", !rt.ok() && rt.error().contains("no answer within"));
@@ -461,6 +503,8 @@ public final class CoreChecks {
                     && pr7.contains("walks/demo-overview/demo-overview.walk.json") && pr7.contains("C:\\Python314\\python.exe") && !pr7.contains("python3 codewalk.py")
                     && pr7.contains("plantuml-mit.jar") && pr7.contains("Unattended run") && pr7.contains("Accuracy rules") && pr7.contains("codewalk-design.walk.json")
                     && !pr7.contains("marketstore"));
+            check("generate: the agent's own PlantUML call quotes its Java options (PowerShell splits -Djava.awt.headless=true) and uses SANDBOX (F2)",
+                    pr7.contains("C:\\jbr\\bin\\java.exe \"-Djava.awt.headless=true\" \"-DPLANTUML_SECURITY_PROFILE=SANDBOX\" -jar") && !pr7.contains(" -Djava.awt.headless=true "));
             String prNo = WalkGenerator.prompt(tpl, true, addendum, new WalkGenerator.Spec("D:\\p", "C:\\e", "py", "w1", "x", "y", "", null, null));
             check("generate: no PlantUML -> told so; empty plan keeps the default", prNo.contains("PlantUML is not available") && prNo.contains("3. Main design ideas"));
             String custom = WalkGenerator.prompt("Walk <project path> for testers into walks/<name>/.", false, addendum, spec);
@@ -477,6 +521,19 @@ public final class CoreChecks {
         catch (IllegalArgumentException e) { injected = true; }
         boolean exeFine = AnswerCli.command(new AnswerCli.Request(AnswerCli.Kind.CODEX, "codex.exe", "", null, java.nio.file.Path.of("/p"), "q", "demo T2", java.time.Duration.ofSeconds(5)), java.nio.file.Path.of("/o")).contains("demo T2");
         check("cli: cmd.exe metacharacters refused for .cmd programs; a real .exe may take a session name with a space", injected && exeFine);
+        java.util.List<String> ce = AnswerCli.command(new AnswerCli.Request(AnswerCli.Kind.CODEX, "C:\\Users\\John Smith\\npm\\codex.cmd", "", "high",
+                java.nio.file.Path.of("C:/Users/John Smith/Proj"), "q", null, java.time.Duration.ofSeconds(5)), java.nio.file.Path.of("C:/Users/John Smith/AppData/Local/Temp/a.txt"));
+        boolean pctPath = false;
+        try { AnswerCli.command(new AnswerCli.Request(AnswerCli.Kind.CODEX, "C:\\100%\\codex.cmd", "", null, java.nio.file.Path.of("/p"), "q", null, java.time.Duration.ofSeconds(5)), java.nio.file.Path.of("/o")); }
+        catch (IllegalArgumentException e) { pctPath = true; }
+        boolean ampPath = false;                                // R2 #1: no spaces = not quoted, so & would split the line
+        try { AnswerCli.command(new AnswerCli.Request(AnswerCli.Kind.CODEX, "C:\\tools&archive\\codex.cmd", "", null, java.nio.file.Path.of("/p"), "q", null, java.time.Duration.ofSeconds(5)), java.nio.file.Path.of("/o")); }
+        catch (IllegalArgumentException e) { ampPath = true; }
+        check("cli: a .cmd program starts as cmd.exe /d /c call <program> (spaced paths survive cmd.exe); % in its path is refused (E3)",
+                ce.subList(0, 5).equals(java.util.List.of("cmd.exe", "/d", "/c", "call", "C:\\Users\\John Smith\\npm\\codex.cmd")) && AnswerCli.exeIndex(ce) == 4
+                && WalkGenerator.command(AnswerCli.Kind.CLAUDE, "C:\\a b\\claude.cmd", "", null, java.nio.file.Path.of("C:/c d"), java.nio.file.Path.of("C:/e f/o"))
+                        .subList(0, 5).equals(java.util.List.of("cmd.exe", "/d", "/c", "call", "C:\\a b\\claude.cmd"))
+                && AnswerCli.exeIndex(java.util.List.of("codex.exe", "exec")) == 0 && pctPath && ampPath);
         boolean spacesOk;                                       // normal paths and the effort value pass cmd.exe
         try {
             spacesOk = AnswerCli.command(new AnswerCli.Request(AnswerCli.Kind.CODEX, "C:\\n\\codex.cmd", "", "high", java.nio.file.Path.of("C:/Users/John Smith/Проект"), "q", null, java.time.Duration.ofSeconds(5)),

@@ -50,9 +50,9 @@ public final class Wsl {
         String w = wanted == null ? "" : wanted.strip();
         return installed.isEmpty()
                 ? "WSL distribution \"" + w + "\" is not installed: this computer has no WSL distribution. "
-                  + "Clear it in Settings › Tools › Codewalk › T2 session (Claude on this computer then answers)."
+                  + "Clear it in Settings › Tools › Codewalk › Go deeper session (Claude on this computer then answers)."
                 : "WSL distribution \"" + w + "\" is not installed on this computer (installed: " + String.join(", ", installed) + "). "
-                  + "Choose it in Settings › Tools › Codewalk › T2 session.";
+                  + "Choose it in Settings › Tools › Codewalk › Go deeper session.";
     }
 
     /**

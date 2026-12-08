@@ -43,7 +43,7 @@ By hand:
 2. Voice: tick *Narrate*, paste the Azure Speech key and its region, **Apply**. The next Start asks your consent once.
 3. Quick answers: **Detect Python, Claude and Codex**, then choose which one answers (signed in already). The first
    question asks your consent once.
-4. Go deeper: *T2 session for this project*: Claude or Codex and the session id (a Claude Code session id, or a Codex
+4. Go deeper: *Go deeper session for this project*: Claude or Codex and the session id (a Claude Code session id, or a Codex
    session id or thread name); for a Claude session in WSL, its distribution, chosen from those installed.
 
 The **?** in the tool window's title bar brings the welcome card back.
@@ -71,7 +71,7 @@ project, for example `walks/ignite-thin-client/` narrating `demo/ignite-2.17.0/`
 - **Diagram**: a floating, semi-transparent window with the current diagram. Click a box to open its code.
 - **Ask**: type a question at any moment. A quick answer comes from the Codex CLI or Claude Code (one read-only
   turn, with the current phrase and its lines) and is read aloud.
-- **Go deeper**: sends the question to a longer-running session you chose for this project (the T2 session:
+- **Go deeper**: sends the question to a longer-running session you chose for this project (the Go deeper session:
   a Codex app thread, a Claude Code session, or Claude Code in WSL).
 - **Discuss**: pause and leave a note on the current phrase, for the walk's next revision.
 - **Attach to a Running Player…** (lightning icon): connect to a player started outside the IDE
@@ -101,7 +101,7 @@ A request file has `Name:`, `Purpose:`, `Depth:` and a numbered `Plan:`. Example
 | Runtime | Python; the port range for players |
 | Voice | Narration on/off; Azure Speech key and region (kept in IDEA's password store) or a key file |
 | Quick answers | Claude Code or Codex CLI, their paths, model and effort |
-| T2 session | Per project: which session Go deeper uses (Codex app, Codex direct, Claude, Claude in WSL) |
+| Go deeper session | Per project: which session Go deeper uses (Codex app, Codex direct, Claude, Claude in WSL) |
 | Walk generation | Which CLI writes new walks, model and effort, your prompts folder |
 | MCP | Allow control through IDEA's MCP server (off by default) |
 

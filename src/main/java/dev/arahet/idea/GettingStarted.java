@@ -37,7 +37,7 @@ final class GettingStarted extends DialogWrapper {
               region, then <b>Apply</b>. The key goes into IDEA's password store. The next <b>Start</b> asks your consent once.</li>
           <li><b>Quick answers:</b> press <b>Detect Python, Claude and Codex</b>, then choose which one answers. It must already be
               signed in. Your first question asks your consent once.</li>
-          <li><b>Go deeper:</b> under <i>T2 session for this project</i>, choose Claude or Codex and paste the session: a Claude
+          <li><b>Go deeper:</b> under <i>Go deeper session for this project</i>, choose Claude or Codex and paste the session: a Claude
               Code session id (the file names under <code>~/.claude/projects/&lt;project&gt;/</code>), or a Codex session id or
               the thread name the Codex app shows. For a Claude session in WSL, choose its distribution from the list of
               those installed on this computer.</li>

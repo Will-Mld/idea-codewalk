@@ -63,7 +63,7 @@ final class SettingsImport {
         if (b.project.size() > 0) {
             CodewalkProjectSettings.Data p = CodewalkProjectSettings.parse(prj), pn = CodewalkProjectSettings.get(project).getState();
             if (!Objects.equals(p.t2Provider, pn.t2Provider) || !Objects.equals(p.t2Session, pn.t2Session) || !Objects.equals(p.t2Wsl, pn.t2Wsl))
-                changes.append("\nT2 session for this project: ").append(p.t2Provider)
+                changes.append("\nGo deeper session for this project: ").append(p.t2Provider)
                         .append(p.t2Session.isBlank() ? "" : " " + p.t2Session).append(p.t2Wsl.isBlank() ? "" : " in WSL " + p.t2Wsl);
         }
         if (changes.length() == 0) {
@@ -81,7 +81,7 @@ final class SettingsImport {
                 if (afterSaved != null) afterSaved.run();
                 Messages.showInfoMessage(project, "Imported and saved from\n" + vf.getPresentableUrl()
                         + (key != null ? "\n\nThe Azure key was stored in IDEA's password store." : "\n\nThe file has no Azure key; the stored key (if any) is unchanged.")
-                        + (b.project.size() > 0 ? "\nThe T2 session was set for this project." : ""), TITLE);
+                        + (b.project.size() > 0 ? "\nThe Go deeper session was set for this project." : ""), TITLE);
             }, ModalityState.any());
         });
     }

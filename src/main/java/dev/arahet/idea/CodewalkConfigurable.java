@@ -22,7 +22,7 @@ import java.util.Objects;
 
 /**
  * Settings › Tools › Codewalk, also opened by the ⚙ in the Codewalk panel: Python, Azure voice,
- * the quick-answer CLI (Claude or Codex) and the project's T2 session for "Go deeper".
+ * the quick-answer CLI (Claude or Codex) and the project's Go deeper session.
  */
 public final class CodewalkConfigurable implements Configurable {
     private static final String[] PROVIDERS = {"none", "claude", "codex"};
@@ -75,7 +75,7 @@ public final class CodewalkConfigurable implements Configurable {
             }
         });
         t2Wsl.setToolTipText("Claude only: the WSL distribution the session was made in, from those installed here (wsl -l -q). "
-                + "A Codex T2 that is open in the Codex app is reached through the app itself.");
+                + "A Codex session that is open in the Codex app is reached through the app itself.");
         genModel.getEmptyText().setText("blank = CLI default");
         genEffort.getEmptyText().setText("blank = default");
     }
@@ -133,14 +133,16 @@ public final class CodewalkConfigurable implements Configurable {
                 .addLabeledComponent("Codex CLI (codex.exe):", codexExe)
                 .addLabeledComponent("Codex model / effort:", pair(codexModel, codexEffort))
                 .addSeparator()
-                .addComponent(new JBLabel("<html><b>T2 session for this project</b> — \"Go deeper\" asks it. A Codex session open in the Codex app gets the question as a turn, "
-                        + "through the app; a Claude session answers in a forked copy, so the session itself is never changed.</html>"))
-                .addLabeledComponent("T2 via:", t2Provider)
+                .addComponent(new JBLabel("<html><b>Go deeper session for this project</b></html>"))
+                .addComponent(note("\"Go deeper\" asks this longer-running session about a question. A Codex session open in the Codex app "
+                        + "gets the question as a turn, through the app; a Claude session answers in a forked copy, so the session itself is never changed."))
+                .addLabeledComponent("Session via:", t2Provider)
                 .addLabeledComponent("Session id (Claude) or id / thread name (Codex):", t2Session)
                 .addLabeledComponent("Model / effort (Codex, direct only; blank = the session's):", pair(t2Model, t2Effort))
                 .addLabeledComponent("Claude session in WSL distro:", t2Wsl)
                 .addSeparator()
-                .addComponent(new JBLabel("<html><b>Walk generation</b> — \"New walk…\" in the panel writes a walk for this project from a prompt.</html>"))
+                .addComponent(new JBLabel("<html><b>Walk generation</b></html>"))
+                .addComponent(note("\"＋\" (New walk) in the panel writes a walk for this project from a prompt."))
                 .addLabeledComponent("Generate with:", genProvider)
                 .addLabeledComponent("Model / effort:", pair(genModel, genEffort))
                 .addLabeledComponent("Your prompts folder (*.md; blank = <project>/.codewalk/prompts):", promptsDir)
@@ -151,6 +153,9 @@ public final class CodewalkConfigurable implements Configurable {
         reset();
         return form;
     }
+
+    /** A section's explanation that wraps with the page's width (review F3: a long one-line label made the page scroll sideways). */
+    private static WrapText note(String t) { return new WrapText(t, 420); }
 
     private static JComponent pair(JComponent a, JComponent b) {
         JPanel p = new JPanel(new BorderLayout(6, 0));
@@ -273,7 +278,7 @@ public final class CodewalkConfigurable implements Configurable {
 
     private void resetSettings() {
         if (com.intellij.openapi.ui.Messages.showYesNoDialog(project,
-                "Reset all Codewalk settings to their defaults?\nThis also removes the stored Azure key and this project's T2 session.",
+                "Reset all Codewalk settings to their defaults?\nThis also removes the stored Azure key and this project's Go deeper session.",
                 "Reset Codewalk Settings", null) != com.intellij.openapi.ui.Messages.YES) return;
         CodewalkSettings.get().resetToDefaults();
         CodewalkProjectSettings.get(project).resetToDefaults();

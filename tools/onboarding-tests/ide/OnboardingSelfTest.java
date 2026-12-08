@@ -171,14 +171,15 @@ public final class OnboardingSelfTest implements ApplicationStarter {
         WelcomeCard card = edt(() -> new WelcomeCard(alpha, () -> hiddenByCard.set(true)));
         List<String> st = statuses(card);
         check("card (fresh): Python found and checked", st.get(0).startsWith("Python 3.") && st.get(0).contains("python"), st.get(0));
-        check("card (fresh): no voice key yet, no answerer, no T2 session",
+        check("card (fresh): no voice key yet, no answerer, no Go deeper session",
                 st.get(1).contains("no Azure Speech key yet") && st.get(2).equals("Quick answers: none chosen.")
-                        && st.get(3).equals("Go deeper: no T2 session for this project."), String.join(" | ", st));
+                        && st.get(3).equals("Go deeper: no session set for this project."), String.join(" | ", st));
         List<String> buttons = edt(() -> buttonTexts(card));
         check("card: every way in is there (guide, settings, script, prompt, import, sample, hide)",
                 buttons.containsAll(List.of("Setup Guide", "Open Settings", "Check Again", "Setup Script (PowerShell)…",
                         "Copy Setup Prompt…", "Import the Result…", "Open Sample Walk…", "Hide This Card")), buttons.toString());
-        for (int w : new int[]{260, 640}) {
+        check("card: its last line links the GitHub issues (Questions or bugs)", buttons.contains("GitHub issues"), buttons.toString());
+        for (int w : new int[]{260, 480, 640}) {
             int h = edt(() -> render(card, w, "welcome-" + w + ".png"));
             List<String> over = edt(() -> overflow(card, w));
             check("card at " + w + " px: every text and button is shown whole (texts wrap, buttons move to the next row); " + h + " px tall", over.isEmpty(), String.join("; ", over));
@@ -290,7 +291,7 @@ public final class OnboardingSelfTest implements ApplicationStarter {
         check("import: lists every change before applying it",
                 changes.contains("\nPython: ") && changes.contains("\nCodex CLI: " + fakes) && changes.contains("\nClaude CLI: " + fakes)
                         && changes.contains("\nQuick answers with: codex") && changes.contains("\nAzure region: westeurope")
-                        && changes.contains("\nT2 session for this project: claude " + UUID + " in WSL Ubuntu-24.04"), changes);
+                        && changes.contains("\nGo deeper session for this project: claude " + UUID + " in WSL Ubuntu-24.04"), changes);
         d = settings.getState();
         check("import: applied (answerer, both CLIs, the real Python, voice region)",
                 "codex".equals(d.quickProvider) && d.codexExe.startsWith(fakes) && d.claudeExe.startsWith(fakes) && Files.isRegularFile(Path.of(d.python))
@@ -362,10 +363,18 @@ public final class OnboardingSelfTest implements ApplicationStarter {
             JsonObject started = edt(() -> ps2.mcpStart(walkId));
             boolean ready = waitFor(90, () -> callEdt(ps2::mcpStatus).get("stateReceived").getAsBoolean());
             check("first play: the sample walk starts (captions, no key)", ready, started + " / " + edt(ps2::mcpStatus).get("statusLine"));
+            // R2 #4: the player refuses Discuss before the walk plays (HTTP 200, ok false): the panel says so, no stuck note
+            edt(() -> ps2.mcpDiscuss("too early"));
+            boolean refused = waitFor(20, () -> callEdt(ps2::mcpStatus).get("statusLine").getAsString().startsWith("Discuss didn't start"));
+            check("discuss before the walk plays: the player refuses it and the panel says why (R2 #4)", refused,
+                    String.valueOf(edt(ps2::mcpStatus).get("statusLine")));
+            CodewalkPanel pa = edt(() -> new CodewalkPanel(alpha));          // another window, on the card by itself
+            boolean paCard = welcome(pa);
             edt(() -> ps2.mcpCommand("play", null));
             boolean hid = waitFor(60, () -> !welcome(ps2));
             check("first play: the card hides itself once the walk plays, and stays hidden app-wide",
                     hid && props.getBoolean(WelcomeCard.KEY_HIDDEN, false), edt(ps2::mcpStatus).toString());
+            check("first play: another open window that showed the card by itself hides it too (F4)", paCard && !welcome(pa), null);
             edt(() -> render(ps2, 380, "panel-playing.png"));
             // L1 + L2 (found live 8 Dec): the kit's walk keeps its code outside the project root (../../sample-source)
             String[] pc = walks.isEmpty() ? null : plainThenCoded(walks.get(0).file());
@@ -393,6 +402,21 @@ public final class OnboardingSelfTest implements ApplicationStarter {
                         codeLine(s3) + " / " + s3.get("statusLine"));
                 edt(() -> { Disposer.dispose(ps3); return null; });
             } else check("follow: the kit's walk has a phrase without code just before one with code", false, walks.toString());
+            // E1 (live review 8 Dec): the Discuss note left the status line only when something else wrote there
+            edt(() -> ps2.mcpDiscuss("a test note"));
+            boolean discussing = waitFor(30, () -> callEdt(ps2::mcpStatus).get("statusLine").getAsString().contains("press Continue"));
+            edt(() -> ps2.mcpCommand("continue", null));
+            boolean noteGone = waitFor(60, () -> !callEdt(ps2::mcpStatus).get("statusLine").getAsString().contains("press Continue"));
+            check("discuss: the note is shown, and goes once Continue lets the walk go on (E1)", discussing && noteGone,
+                    String.valueOf(edt(ps2::mcpStatus).get("statusLine")));
+            edt(() -> ps2.mcpCommand("pause", null));
+            // F4: a card opened with ? stays when another window hides its own
+            edt(() -> { pa.showWelcome(); ps2.showWelcome(); return null; });
+            AbstractButton hide2 = edt(() -> button(ps2, "Hide This Card"));
+            edt(() -> { hide2.doClick(); return null; });
+            check("hide: Hide in one window keeps a card the user opened with ? in another (F4)", !welcome(ps2) && welcome(pa), null);
+            AbstractButton hideA = edt(() -> button(pa, "Hide This Card"));
+            edt(() -> { hideA.doClick(); Disposer.dispose(pa); return null; });
             edt(ps2::mcpStop);
             check("first play: the player stops", waitFor(60, () -> !callEdt(ps2::mcpStatus).get("connected").getAsBoolean()
                     && !callEdt(ps2::mcpStatus).get("startedByPlugin").getAsBoolean()), null);
