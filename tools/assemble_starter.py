@@ -48,6 +48,13 @@ NOTE = ("> **About this folder.** A read-only copy of codewalk's own source, her
         "https://github.com/Will-Mld/arahet\n\n")
 ISSUES = "https://github.com/Will-Mld/idea-codewalk/issues"
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+PERMISSION_PARTS = [   # REVIEW-B5-01: the whole permission must ship, not only its first words (whitespace-normalized)
+    "In addition to the rights granted by the PolyForm Strict License 1.0.0, the licensor permits you to make changes "
+    "to your own copy of the software for your own noncommercial use.",
+    "This permission does not allow you to distribute the software, changed or unchanged, or to make your changes "
+    "available to anyone else.",
+    "Publishing changes in a fork is not permitted.",
+]
 ALLOWED_EMAILS: set[str] = set()   # the public contact address goes here once it exists
 DOCS_REQUIRED = ("README.md", "AGENTS.md", "CLAUDE.md")
 
@@ -175,7 +182,7 @@ def build(kit: Path, docs: Path, python: str) -> None:
     add_quick_start(walk, dst_walk)
     (dst_walk / f"{WALK}.walk.json").write_text(json.dumps(walk, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-    # 3. the code it narrates, plus codewalk's README (note on top, no email) and licence
+    # 3. the code it narrates, plus codewalk's README (note on top, no email) and license
     sample = kit / "sample-source"
     sample.mkdir()
     for f in walk_files(walk):
@@ -187,6 +194,13 @@ def build(kit: Path, docs: Path, python: str) -> None:
     readme = re.sub(r"contact: " + EMAIL.pattern, "contact: " + ISSUES, readme)  # B6: the plugin points to GitHub, not the address
     (sample / "README.md").write_text(NOTE + readme, encoding="utf-8", newline="\n")
     shutil.copy2(REPO / "LICENSE", sample / "LICENSE")
+    permission = (REPO / "ADDITIONAL-PERMISSION.md").read_text(encoding="utf-8")
+    permission, n = re.subn(r"\s*\(" + EMAIL.pattern + r"\)", "", permission)     # B5 D3 + B6: the permission, no address
+    flat = " ".join(permission.split())
+    if n != 1 or not permission.startswith("# Additional permission") or any(p not in flat for p in PERMISSION_PARTS):
+        raise SystemExit("assemble_starter: ADDITIONAL-PERMISSION.md changed shape (expected one licensor address, "
+                         "the grant, its limits and the closing sentence)")
+    (sample / "ADDITIONAL-PERMISSION.md").write_text(permission, encoding="utf-8", newline="\n")
 
     # 4. checks: the walk validates against the copy; no email address anywhere in the kit
     r = subprocess.run([python, "-X", "utf8", "-E", "-s", "-B", str(REPO / "codewalk.py"), "validate",

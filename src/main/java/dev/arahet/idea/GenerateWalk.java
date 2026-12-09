@@ -31,7 +31,7 @@ import java.util.function.Consumer;
 
 /**
  * "New walk…": a dialog to pick a prompt (Codewalk's default create-walk.md, bundled, or one of the user's
- * own *.md prompts) and describe the walk, then a cancellable background run of the configured agent CLI that writes
+ * own *.md prompts) and describe the walk, then a cancelable background run of the configured agent CLI that writes
  * {@code walks/<name>/<name>.walk.json} in the project, validates it and adds it to the walk list.
  */
 final class GenerateWalk {
@@ -105,7 +105,7 @@ final class GenerateWalk {
                         indicator.setText2("Running " + min + " min · log: " + log.getFileName());
                         if (indicator.isCanceled() || System.currentTimeMillis() - start > limit) {
                             p.descendants().forEach(ProcessHandle::destroyForcibly); p.destroyForcibly();
-                            summary = indicator.isCanceled() ? "cancelled" : "stopped after 90 min";
+                            summary = indicator.isCanceled() ? "canceled" : "stopped after 90 min";
                             return;
                         }
                     }

@@ -80,7 +80,7 @@ public final class AnswerCli {
             return new Primed(null, e.getMessage(), ms(t0));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Primed(null, "cancelled", ms(t0));
+            return new Primed(null, "canceled", ms(t0));
         } finally {
             if (p != null && p.isAlive()) kill(p);
         }
@@ -273,7 +273,7 @@ public final class AnswerCli {
         if (!app) return runDirect(r);
         Result viaApp = runOnce(r);
         if (viaApp.ok()) return new Result(true, viaApp.text(), null, viaApp.ms(), "via the Codex app");
-        if (viaApp.ms() > 30_000 || "cancelled".equals(viaApp.error())) return viaApp;   // it ran and failed: don't run twice
+        if (viaApp.ms() > 30_000 || "canceled".equals(viaApp.error())) return viaApp;   // it ran and failed: don't run twice
         Result direct = runDirect(r.direct());
         if (direct.ok()) return direct;
         return new Result(false, null, "through the Codex app: " + viaApp.error() + "; directly: " + direct.error(), viaApp.ms() + direct.ms());
@@ -333,7 +333,7 @@ public final class AnswerCli {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (p != null) kill(p);
-            return new Result(false, null, "cancelled", ms(t0));
+            return new Result(false, null, "canceled", ms(t0));
         } finally {
             if (p != null && p.isAlive()) kill(p);                // never leave a CLI behind
             if (out != null) try { Files.deleteIfExists(out); } catch (IOException ignored) {}

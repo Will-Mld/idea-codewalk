@@ -59,7 +59,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
     // MCP (CodewalkMcpTools; review MCP-01): a start in progress; a connection made by an MCP call (its automatic answers
     // never open a dialog); questions asked through MCP, matched to the ticket the tool returned (never a dialog either)
     private boolean starting, attaching, mcpConnection, mcpQuietCall;
-    /** The current Start/Attach operation (re-review r3): a callback whose number is no longer current was cancelled. */
+    /** The current Start/Attach operation (re-review r3): a callback whose number is no longer current was canceled. */
     private long lifecycleOp;
     /** The walk file Start launched (null after Attach): loadWalk prefers it to a lookup by id. */
     private Path walkFile;
@@ -356,7 +356,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
             String python = d.python.isBlank() ? CodewalkSettings.detectPython() : d.python;
             if (python.isBlank()) {
                 ApplicationManager.getApplication().invokeLater(() -> {
-                    if (op != lifecycleOp) return;                         // cancelled meanwhile
+                    if (op != lifecycleOp) return;                         // canceled meanwhile
                     starting = false;
                     startStop.setEnabled(true);
                     status.setText("Python 3.10 or newer is needed: install it, then ⚙ › Python › Detect. (? for Getting started)");
@@ -384,7 +384,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
             String failure = error;
             // review MCP-01: no expiry on project close, so a player started meanwhile is always stopped
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (disposed || op != lifecycleOp) { stopQuietly(started); return; }   // closed or cancelled: the late player is stopped
+                if (disposed || op != lifecycleOp) { stopQuietly(started); return; }   // closed or canceled: the late player is stopped
                 starting = false;
                 startStop.setEnabled(true);
                 if (started == null) { status.setText("Start failed: " + failure + " (⚙ settings)"); return; }
@@ -470,7 +470,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
             catch (RuntimeException e) { probe = false; }
             boolean up = probe;
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (disposed || op != lifecycleOp) return;                 // closed or cancelled (re-review r3)
+                if (disposed || op != lifecycleOp) return;                 // closed or canceled (re-review r3)
                 attaching = false;
                 if (client != null) return;
                 if (up) { walkFile = null; connect(port, "Attached to port " + port); return; }
@@ -1010,7 +1010,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 String quickThread = null;
                 if (!deeper && kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX && walk != null) {
                     try { quickThread = primed().get(4, java.util.concurrent.TimeUnit.MINUTES); }
-                    catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }   // cancelled: start no CLI
+                    catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }   // canceled: start no CLI
                     catch (Exception ignored) {}
                     if (quickThread != null) prompt = dev.arahet.idea.core.AnswerCli.primedPrompt(question, phraseText, ref, excerpt);
                 }
@@ -1155,11 +1155,11 @@ final class CodewalkPanel extends JPanel implements Disposable {
     JsonObject mcpStop() {
         JsonObject r = new JsonObject();
         if (starting || attaching) {                                       // the pending callback sees a newer op and backs off
-            r.addProperty("result", starting ? "cancelled start" : "cancelled attach");
+            r.addProperty("result", starting ? "canceled start" : "canceled attach");
             lifecycleOp++;
             starting = false; attaching = false;
             startStop.setEnabled(true);
-            status.setText(r.get("result").getAsString().equals("cancelled start") ? "Start cancelled" : "Attach cancelled");
+            status.setText(r.get("result").getAsString().equals("canceled start") ? "Start canceled" : "Attach canceled");
         }
         else if (running != null) { stopPlayer(); r.addProperty("result", "stopping"); }
         else if (client != null) { disconnect(); r.addProperty("result", "detached"); }

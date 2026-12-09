@@ -7,8 +7,8 @@ SHA-256  835b2f2eb1d756da3f03bffdbd0baf252b4b858547a741ac8e972958a09c7f91
 Use      "+ New walk" runs it as a separate program, with the IDE's own Java, to draw a new walk's diagrams.
          The Codewalk plugin does not load or link it.
 
-This jar is NOT covered by the Codewalk licence (LICENSE.md). It is provided under its own licences, which are
-given here and which the Codewalk licence does not limit:
+This jar is NOT covered by the Codewalk license (LICENSE.md). It is provided under its own licenses, which are
+given here and which the Codewalk license does not limit:
 
   - PlantUML: the MIT License (part 1 below).
   - ditaa, in the packages org.stathissideris.*: the GNU Lesser General Public License, version 3 or (at your
@@ -25,7 +25,7 @@ given here and which the Codewalk licence does not limit:
     only on Windows when no Graphviz is installed.
 
 No warranty. The jar is provided as is, without warranty of any kind and without liability, on behalf of all of
-its authors and contributors (see the licences). Any terms that differ from these licences are offered by the
+its authors and contributors (see the licenses). Any terms that differ from these licenses are offered by the
 Codewalk developer alone, not by PlantUML's or Graphviz's authors.
 
 Source code. The complete source code of this edition, including the ditaa and Smetana parts, is published by the
@@ -40,7 +40,7 @@ https://github.com/plantuml/graphviz-distributions, graphviz_lite_2.44.1_win32.z
 https://github.com/libexpat/libexpat/tree/R_2_1_0.
 You may replace this jar with your own build: Codewalk runs whatever plantuml*.jar it finds in this folder.
 
-1. PlantUML's licence, as the jar prints it (java -jar plantuml-mit-1.2026.9.jar -license)
+1. PlantUML's license, as the jar prints it (java -jar plantuml-mit-1.2026.9.jar -license)
 ----------------------------------------------------------------------------------------
 
 +=======================================================================

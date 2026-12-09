@@ -69,7 +69,7 @@ public final class CoreChecks {
         check("walk index: unknown id -> null", WalkIndex.find(tmp, "nope") == null && WalkIndex.find(tmp.resolve("missing"), "w1") == null);
         check("path: root helper", "D:/a/b".equals(PathResolver.root("/mnt/d/a/b/", null, true)) && "C:/p".equals(PathResolver.root("", "C:\\p", true)) && PathResolver.root(" ", null, true) == null);
 
-        // Walk catalogue (project-owned walks) and the launcher contract
+        // Walk catalog (project-owned walks) and the launcher contract
         java.nio.file.Path proj = java.nio.file.Files.createTempDirectory("catalog");
         java.nio.file.Files.createDirectories(proj.resolve("walks/mine"));
         java.nio.file.Files.createDirectories(proj.resolve("walks/foreign"));
@@ -95,7 +95,7 @@ public final class CoreChecks {
         PlayerEvent pd = PlayerEvent.parse("{\"type\":\"phrase\",\"phrase\":{\"id\":\"p\",\"diagram\":{\"id\":\"d1\",\"title\":\"T\",\"url\":\"/diagram/d1.svg\",\"focus\":[\"a\"],\"components\":[\"x.y\"]}},\"state\":{\"index\":4,\"total\":34,\"chapterTitle\":\"C\",\"itemTitle\":\"I\"}}");
         check("event: diagram, position and titles", pd.phrase.diagram != null && "/diagram/d1.svg".equals(pd.phrase.diagram.url) && pd.phrase.diagram.components.contains("x.y") && pd.index == 4 && pd.total == 34 && "C".equals(pd.chapterTitle));
 
-        // Outline (TOC, voices), voice/rate in state, catalogue marks
+        // Outline (TOC, voices), voice/rate in state, catalog marks
         PlayerEvent hel = PlayerEvent.parse("{\"type\":\"hello\",\"outline\":{\"title\":\"W\",\"voices\":[\"en-US-AndrewNeural\",\"en-GB-RyanNeural\"],\"chapters\":[{\"title\":\"C1\",\"firstPhrase\":\"p1\",\"items\":[{\"title\":\"I1\",\"firstPhrase\":\"p1\",\"phrases\":[{\"id\":\"p1\",\"n\":1,\"text\":\"hello\"},{\"id\":\"p2\",\"n\":2,\"text\":\"world\"}]}]}]},\"state\":{\"voice\":\"en-GB-RyanNeural\",\"rate\":1.25}}");
         Outline ol = Outline.fromHello(hel.raw);
         check("outline: chapters, items, phrases, voices", ol != null && ol.voices.size() == 2 && ol.chapters.size() == 1 && ol.chapters.get(0).items().get(0).phrases().size() == 2
@@ -187,16 +187,16 @@ public final class CoreChecks {
         java.nio.file.Path qp = java.nio.file.Files.createTempDirectory("qproj");
         java.nio.file.Files.createDirectories(qp.resolve("docs")); java.nio.file.Files.createDirectories(qp.resolve("src/app"));
         java.nio.file.Files.createDirectories(qp.resolve("node_modules/x"));
-        java.nio.file.Files.writeString(qp.resolve("README.md"), "# Demo\nSee [design](docs/design.md), [api](docs/api%20notes.md#top), [code](src/app/main.py), [licence](LICENSE.md), [site](https://example.com/x.md), [up](../outside.md).\n");
+        java.nio.file.Files.writeString(qp.resolve("README.md"), "# Demo\nSee [design](docs/design.md), [api](docs/api%20notes.md#top), [code](src/app/main.py), [license](LICENSE.md), [site](https://example.com/x.md), [up](../outside.md).\n");
         java.nio.file.Files.writeString(qp.resolve("docs/design.md"), "DESIGN BODY");
         java.nio.file.Files.writeString(qp.resolve("docs/api notes.md"), "API BODY");
-        java.nio.file.Files.writeString(qp.resolve("LICENSE.md"), "LICENCE BODY");
+        java.nio.file.Files.writeString(qp.resolve("LICENSE.md"), "LICENSE BODY");
         java.nio.file.Files.writeString(qp.resolve("src/app/main.py"), "print('MAIN BODY')");
         java.nio.file.Files.writeString(qp.resolve("node_modules/x/junk.js"), "junk");
         QuickContext.Pack pk = QuickContext.build(qp, WalkIndex.parse("{\"id\":\"w\",\"title\":\"Demo walk\",\"chapters\":[{\"title\":\"Start\",\"items\":[{\"phrases\":[{\"id\":\"p1\",\"text\":\"t\",\"code\":{\"file\":\"src/app/main.py\",\"start\":1,\"end\":1}}]}]}]}"));
-        check("quick context: README and its linked documents in full; code, licence and outside links not loaded",
+        check("quick context: README and its linked documents in full; code, license and outside links not loaded",
                 pk.text().contains("# Demo") && pk.text().contains("DESIGN BODY") && pk.text().contains("API BODY") && !pk.text().contains("MAIN BODY")
-                && !pk.text().contains("LICENCE BODY") && !pk.text().contains("outside.md (") && pk.fullFiles().equals(java.util.List.of("README.md", "docs/design.md", "docs/api notes.md")));
+                && !pk.text().contains("LICENSE BODY") && !pk.text().contains("outside.md (") && pk.fullFiles().equals(java.util.List.of("README.md", "docs/design.md", "docs/api notes.md")));
         check("quick context: other links, the walk's files with lines and a two-level file list; build folders left out",
                 pk.text().contains("- src/app/main.py") && pk.text().contains("- LICENSE.md") && pk.text().contains("src/app/main.py: 1-1") && pk.text().contains("Chapter: Start")
                 && pk.text().contains("src/") && !pk.text().contains("node_modules") && QuickContext.primePrompt(pk).contains("READY"));
@@ -614,6 +614,7 @@ public final class CoreChecks {
         check("live: command to a stopped player reports -1", dead == -1);
 
         plantUmlChecks();
+        licenseFileChecks();
 
         System.out.println(passed + " passed, " + failed + " failed");
         System.exit(failed == 0 ? 0 : 1);
@@ -624,6 +625,33 @@ public final class CoreChecks {
      * ＋ New walk's own render call with the shipped jar and this JVM's Java, then the shipped engine reads the parts as
      * validation does. plantuml-mit-1.2026.8 (PlantUML Integration's) names no sequence participant.
      */
+    /** B5 D3 + B6: the walk player's code license ships whole (LICENSE plus the additional permission), with no email. */
+    private static void licenseFileChecks() throws Exception {
+        java.nio.file.Path eng = java.nio.file.Path.of(System.getProperty("codewalk.engine", "engine-not-set")).toAbsolutePath();
+        java.nio.file.Path kit = java.nio.file.Path.of(System.getProperty("codewalk.starter", "starter-not-set")).toAbsolutePath();
+        if (!java.nio.file.Files.isRegularFile(eng.resolve("codewalk.py")) || !java.nio.file.Files.isDirectory(kit.resolve("sample-source"))) {
+            skip("license files: no shipped engine and starter kit here");
+            return;
+        }
+        List<String> parts = List.of(   // REVIEW-B5-01: the whole permission, not only its first words
+                "In addition to the rights granted by the PolyForm Strict License 1.0.0, the licensor permits you to make changes "
+                        + "to your own copy of the software for your own noncommercial use.",
+                "This permission does not allow you to distribute the software, changed or unchanged, or to make your changes "
+                        + "available to anyone else.",
+                "Publishing changes in a fork is not permitted.");
+        List<String> perms = new java.util.ArrayList<>();
+        for (java.nio.file.Path d : List.of(eng, kit.resolve("sample-source"))) {
+            java.nio.file.Path f = d.resolve("ADDITIONAL-PERMISSION.md");
+            String perm = java.nio.file.Files.isRegularFile(f) ? java.nio.file.Files.readString(f) : "";
+            String flat = perm.trim().replaceAll("\\s+", " ");
+            perms.add(perm);
+            check("license files: " + d.getFileName() + "/ has LICENSE (PolyForm Strict) and the whole ADDITIONAL-PERMISSION.md, no email address",
+                    java.nio.file.Files.readString(d.resolve("LICENSE")).startsWith("# PolyForm Strict License 1.0.0")
+                            && perm.startsWith("# Additional permission") && parts.stream().allMatch(flat::contains) && !perm.contains("@"));
+        }
+        check("license files: engine/ and sample-source/ carry the same permission text", perms.get(0).equals(perms.get(1)));
+    }
+
     private static void plantUmlChecks() throws Exception {
         java.nio.file.Path dir = java.nio.file.Path.of(System.getProperty("codewalk.plantuml", "plantuml-not-set"));
         java.nio.file.Path eng = java.nio.file.Path.of(System.getProperty("codewalk.engine", "engine-not-set")).toAbsolutePath();
@@ -639,9 +667,9 @@ public final class CoreChecks {
                 java.security.MessageDigest.getInstance("SHA-256").digest(java.nio.file.Files.readAllBytes(jar)));
         check("plantuml: the plugin ships PlantUML's jar, the very file its NOTICE.txt names (SHA-256)",
                 jar != null && notice.contains("File     " + jar.getFileName()) && notice.contains("SHA-256  " + sha));
-        check("plantuml: its notices and licence texts ship with it (MIT; ditaa LGPL-3.0+; Smetana EPL-1.0; not under the Codewalk licence)",
+        check("plantuml: its notices and license texts ship with it (MIT; ditaa LGPL-3.0+; Smetana EPL-1.0; not under the Codewalk license)",
                 notice.contains("under the terms of the MIT License") && notice.contains("Efstathios Sideris") && notice.contains("AT&T Intellectual Property")
-                        && notice.contains("NOT covered by the Codewalk licence") && notice.contains("plantuml-mit-1.2026.9-sources.jar")
+                        && notice.contains("NOT covered by the Codewalk license") && notice.contains("plantuml-mit-1.2026.9-sources.jar")
                         && List.of("LGPL-3.0.txt", "GPL-3.0.txt", "EPL-1.0.txt").stream().allMatch(f -> java.nio.file.Files.isRegularFile(dir.resolve(f))));
         if (jar == null) return;
 

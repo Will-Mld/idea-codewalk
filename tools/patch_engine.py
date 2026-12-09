@@ -3,7 +3,8 @@
 Usage: python3 -I patch_engine.py <engine-src> <engine-out>
 
 - Copies only what the player and `generate` need: codewalk.py, walk_schema.py, walk_generator.py, consent.py,
-  page.html, LICENSE.
+  page.html, LICENSE, and ADDITIONAL-PERMISSION.md (B5 D3: the code license is LICENSE plus that permission) with the
+  licensor's email address taken out (B6: nothing in the plugin carries an email address).
   Left out: bootstrap.py (it downloads demo sources and sets up WSL/IDEA), bundles.py (export only), mcp_server.py, process_identity.py,
   the demo walks' third-party notices (no demo walk ships).
 - The Azure key comes from the environment (CODEWALK_SPEECH_KEY / CODEWALK_SPEECH_REGION, set by the plugin for the
@@ -13,6 +14,7 @@ Usage: python3 -I patch_engine.py <engine-src> <engine-out>
 - Messages that point at bootstrap.py point at the plugin's settings instead; no machine-specific IDEA path.
 Every replacement must match exactly once, so an engine update that moves the code fails the build loudly.
 """
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -24,6 +26,22 @@ if out.exists():
 out.mkdir(parents=True)
 for name in KEEP:
     shutil.copyfile(src / name, out / name)   # not copy2: the archived engine is read-only
+EMAIL = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+permission = (src / "ADDITIONAL-PERMISSION.md").read_text(encoding="utf-8")
+permission, n = re.subn(r"\s*\(" + EMAIL + r"\)", "", permission)   # "Licensor: Name (address)." -> "Licensor: Name."
+PERMISSION_PARTS = [   # REVIEW-B5-01: the whole permission must ship, not only its first words (whitespace-normalized)
+    "In addition to the rights granted by the PolyForm Strict License 1.0.0, the licensor permits you to make changes "
+    "to your own copy of the software for your own noncommercial use.",
+    "This permission does not allow you to distribute the software, changed or unchanged, or to make your changes "
+    "available to anyone else.",
+    "Publishing changes in a fork is not permitted.",
+]
+flat = " ".join(permission.split())
+if n != 1 or re.search(EMAIL, permission) or not permission.startswith("# Additional permission") \
+        or any(part not in flat for part in PERMISSION_PARTS):
+    sys.exit("patch_engine: ADDITIONAL-PERMISSION.md changed shape (expected one licensor address, the grant, its "
+             "limits and the closing sentence)")
+(out / "ADDITIONAL-PERMISSION.md").write_text(permission, encoding="utf-8", newline="\n")
 
 SETTINGS = "Settings > Tools > Codewalk"
 
@@ -87,4 +105,4 @@ patch("page.html", [
     ("To turn narration on: bootstrap.py consent --azure yes.",
      f"To turn narration on, allow it and set an Azure Speech key in {SETTINGS}."),
 ])
-print(f"engine prepared in {out}: {', '.join(KEEP)}")
+print(f"engine prepared in {out}: {', '.join(KEEP)}, ADDITIONAL-PERMISSION.md")

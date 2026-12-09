@@ -13,7 +13,7 @@ import java.awt.Insets;
 /**
  * Plain text that wraps at the width it is given and asks for the height that needs (found by the onboarding tests,
  * An HTML JBLabel keeps a one-line height, so in a narrow tool window the rest of the text was cut off; its
- * auto-wrapping applies to copyable labels only). Looks like a label: label font and colour, no border, not focusable.
+ * auto-wrapping applies to copyable labels only). Looks like a label: label font and color, no border, not focusable.
  * Long words such as paths are broken inside the word.
  */
 final class WrapText extends JTextArea {

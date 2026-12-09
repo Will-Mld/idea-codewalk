@@ -24,7 +24,7 @@ public final class PathResolver {
         return root + "/" + file;
     }
 
-    /** The walk project root (override, else the IDEA project's base), normalised; null if neither is set. */
+    /** The walk project root (override, else the IDEA project's base), normalized; null if neither is set. */
     public static String root(String rootOverride, String projectBase, boolean windows) {
         String root = rootOverride != null && !rootOverride.isBlank() ? rootOverride.trim() : projectBase;
         if (root == null || root.isBlank()) return null;

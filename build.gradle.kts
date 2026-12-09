@@ -62,7 +62,7 @@ tasks.withType<JavaCompile>().configureEach {
 val engineBase = layout.buildDirectory.dir("engine")
 val prepareEngine = tasks.register<Exec>("prepareEngine") {
     description = "Copies the repository's engine for the plugin (tools/patch_engine.py)"
-    inputs.files(listOf("codewalk.py", "walk_schema.py", "walk_generator.py", "consent.py", "page.html", "LICENSE").map { File(repoRoot, it) })
+    inputs.files(listOf("codewalk.py", "walk_schema.py", "walk_generator.py", "consent.py", "page.html", "LICENSE", "ADDITIONAL-PERMISSION.md").map { File(repoRoot, it) })
     inputs.file("tools/patch_engine.py")
     outputs.dir(engineBase)
     doFirst { engineBase.get().asFile.deleteRecursively() }
@@ -75,7 +75,7 @@ val assembleStarter = tasks.register<Exec>("assembleStarter") {
     description = "Assembles the starter kit (tools/assemble_starter.py) and validates its sample walk"
     inputs.dir(File(repoRoot, "starter")).optional()
     inputs.dir(File(repoRoot, "walks/codewalk-design"))
-    inputs.files(listOf("codewalk.py", "walk_schema.py", "bootstrap.py", "mcp_server.py", "page.html", "README.md", "LICENSE").map { File(repoRoot, it) })
+    inputs.files(listOf("codewalk.py", "walk_schema.py", "bootstrap.py", "mcp_server.py", "page.html", "README.md", "LICENSE", "ADDITIONAL-PERMISSION.md").map { File(repoRoot, it) })
     inputs.file("tools/assemble_starter.py")
     outputs.dir(starterOut)
     // The code files come from the walk's own pointers, which Gradle cannot see: assemble every time (a few seconds)
@@ -85,7 +85,7 @@ val assembleStarter = tasks.register<Exec>("assembleStarter") {
 }
 
 // PlantUML for ＋ New walk: the PlantUML project's release file, shipped
-// unchanged in codewalk/plantuml/ with NOTICE.txt and the licence texts. The jar (17.9 MB) is not in git: put it in
+// unchanged in codewalk/plantuml/ with NOTICE.txt and the license texts. The jar (17.9 MB) is not in git: put it in
 // third-party/plantuml/; the build stops unless its SHA-256 is the one pinned in plantuml.sha256.
 val plantumlDir = layout.projectDirectory.dir("third-party/plantuml")
 val checkPlantUml = tasks.register("checkPlantUml") {

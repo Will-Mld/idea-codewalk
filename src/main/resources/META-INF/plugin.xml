@@ -5,7 +5,7 @@
   <vendor url="https://github.com/Will-Mld/idea-codewalk">William Molodchenko</vendor>
   <description><![CDATA[
 <p><b>Narrated, step-by-step code walks inside the IDE.</b> A walk is a guided tour of a project's code: short spoken
-phrases, each pointing at the lines it talks about, organised in chapters and topics, with diagrams.</p>
+phrases, each pointing at the lines it talks about, organized in chapters and topics, with diagrams.</p>
 <p>As a walk plays, the editor opens and highlights the code being narrated, without taking focus while you type. A
 floating, semi-transparent window shows the matching part of a diagram. Click a box in the diagram to open its code.</p>
 <ul>
@@ -26,9 +26,9 @@ on Linux; macOS is not tested yet.</p>
 reads aloud, to Azure Speech; questions with the code lines they point at, and new walks, go to OpenAI or Anthropic
 through their CLI, under your own account. No telemetry. See the <a href="https://github.com/Will-Mld/idea-codewalk/blob/main/PRIVACY.md">privacy notice</a>,
 also included with the plugin.</p>
-<p><b>Licence:</b> the plugin is free to use for any purpose, commercial included. Its source code is
+<p><b>License:</b> the plugin is free to use for any purpose, commercial included. Its source code is
 source-available under the same terms as Codewalk (PolyForm Strict 1.0.0 with an additional permission, noncommercial).
-See the licence and privacy notice included with the plugin.</p>
+See the license and privacy notice included with the plugin.</p>
 <p><a href="https://github.com/Will-Mld/idea-codewalk/blob/main/README.md">Guide</a> ·
 <a href="https://github.com/Will-Mld/idea-codewalk">Source</a> ·
 <a href="https://github.com/Will-Mld/idea-codewalk/issues">Issues</a> ·

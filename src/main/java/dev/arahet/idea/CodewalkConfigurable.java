@@ -28,7 +28,7 @@ public final class CodewalkConfigurable implements Configurable {
     private static final String[] PROVIDERS = {"none", "claude", "codex"};
     private final Project project;
 
-    private final JBTextField pythonText = new JBTextField(), claudeText = new JBTextField(), codexText = new JBTextField();   // grey "auto:" hints
+    private final JBTextField pythonText = new JBTextField(), claudeText = new JBTextField(), codexText = new JBTextField();   // gray "auto:" hints
     private final TextFieldWithBrowseButton python = new TextFieldWithBrowseButton(pythonText);
     private final JBCheckBox azureEnabled = new JBCheckBox("Narrate with Azure Speech (off = captions only)");
     private final JBCheckBox mcpControl = new JBCheckBox("Allow control through IDEA's MCP server (agents and automated tests can start, play and ask; they never get new consents)");
@@ -323,7 +323,7 @@ public final class CodewalkConfigurable implements Configurable {
         t2Wsl.setSelectedItem(select.isEmpty() ? "" : match != null ? match : select);
     }
 
-    /** Grey hints in the blank program fields: what detection finds (off the EDT, not written in). */
+    /** Gray hints in the blank program fields: what detection finds (off the EDT, not written in). */
     private void showDetectedHints() {
         for (var f : new JBTextField[]{pythonText, claudeText, codexText}) f.getEmptyText().setText("auto: looking…");
         ApplicationManager.getApplication().executeOnPooledThread(() -> {

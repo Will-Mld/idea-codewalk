@@ -12,7 +12,7 @@ real clip is used. Chrome runs headless and muted with its own profile; it and t
   1 a goto before any page: the page that connects plays it, and the walk moves on
   2 a second page while the first one plays: it stays silent, the sound stays where it was
   3 a page where the browser refuses sound without a click: it says so (audio-blocked), nothing else plays
-  4 Play pressed in that page does the rest (the click case the old behaviour was made for): not automated
+  4 Play pressed in that page does the rest (the click case the old behavior was made for): not automated
 
 Usage (Windows Python): page_sound_test.py --page <page.html> [--engine <folder with codewalk.py>] [--walk <walk.json>]
           [--chrome <chrome.exe>] [--out <results.txt>] [--keep]

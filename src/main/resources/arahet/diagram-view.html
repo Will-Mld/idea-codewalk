@@ -129,7 +129,7 @@ function setView(zoom, x, y, free = false) {
   const w = viewport.clientWidth;
   const h = viewport.clientHeight;
   if (free) {
-    // a diagram smaller than the window was always re-centred. Dragging and wheel
+    // a diagram smaller than the window was always re-centered. Dragging and wheel
     // zoom now move it freely; at least 40 px of it stays in view.
     const keep = 40;
     left = Math.min(w - keep, Math.max(keep - width, x));

@@ -6,27 +6,28 @@ the walk player, its page, the prompts and the example walk bundled with it. Pla
 contains, is not part of the Software (section 5).
 **Contact:** <https://github.com/Will-Mld/idea-codewalk/issues>
 
-This agreement is between you and the licensor. Sections 1 to 6 cover using the plugin. Appendix A is the licence for
+This agreement is between you and the licensor. Sections 1 to 6 cover using the plugin. Appendix A is the license for
 the source code.
 
 ## 1. Free use of the plugin
 
-The licensor grants you a free, worldwide, non-exclusive licence to install and use the plugin, without fee and for
-any purpose, commercial or not, by any person or organisation, on any number of computers, for as long as you like.
+The licensor grants you a free, worldwide, non-exclusive license to install and use the plugin, without fee and for
+any purpose, commercial or not, by any person or organization, on any number of computers, for as long as you like.
 Use includes playing walks, asking questions, writing new walks, and adapting the bundled prompts for your own walks.
 
 The walks, diagrams and answers you make with the plugin are yours. The licensor claims no rights in them.
 
-This licence covers using the plugin. It does not let you distribute the plugin or publish changed versions of it:
+This license covers using the plugin. It does not let you distribute the plugin or publish changed versions of it:
 get it from JetBrains Marketplace or from the licensor.
 
 ## 2. Source code
 
 The plugin package contains the walk player as Python source. Running it as part of the plugin is use under section 1.
 Changing the plugin's or the walk player's code, or using that code outside the plugin, is covered only by the code
-licence in Appendix A. It is the same licence as Codewalk's: the PolyForm Strict License 1.0.0 with an additional
-permission, for noncommercial use. Where the licensor publishes the source code, the same code licence applies. The
-file `engine/LICENSE` in the plugin package is that code licence for the walk player; it does not limit section 1.
+license in Appendix A. It is the same license as Codewalk's: the PolyForm Strict License 1.0.0 with an additional
+permission, for noncommercial use. Where the licensor publishes the source code, the same code license applies. The
+files `engine/LICENSE` and `engine/ADDITIONAL-PERMISSION.md` in the plugin package are that code license for the walk
+player; they do not limit section 1.
 
 ## 3. JetBrains Marketplace
 
@@ -53,17 +54,17 @@ where.
 ## 5. PlantUML
 
 The plugin package also contains PlantUML (the folder `plantuml/`), a separate program by other authors that the
-plugin runs to draw diagrams. It is not licensed under this agreement but under its own licences: the MIT License, the
+plugin runs to draw diagrams. It is not licensed under this agreement but under its own licenses: the MIT License, the
 GNU Lesser General Public License 3.0 or later (its ditaa part) and the Eclipse Public License 1.0 (its Smetana part).
-Nothing in this agreement limits your rights under those licences. THIRD-PARTY-NOTICES.md and `plantuml/NOTICE.txt`
-give the notices, the licence texts and where to get PlantUML's source code.
+Nothing in this agreement limits your rights under those licenses. THIRD-PARTY-NOTICES.md and `plantuml/NOTICE.txt`
+give the notices, the license texts and where to get PlantUML's source code.
 
 ## 6. General
 
 The names of other products and companies mentioned in the software belong to their owners and are used only to
 describe what the software works with. If any part of this agreement is found unenforceable, the rest stays in effect.
 
-## Appendix A. Code licence (same as Codewalk)
+## Appendix A. Code license (same as Codewalk)
 
 Applies to the source code of the plugin and of the walk player, as set out in section 2.
 

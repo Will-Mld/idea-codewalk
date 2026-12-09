@@ -176,7 +176,7 @@ this machine's paths (copy `build.local.sh.example`) and gives the same ZIP layo
 codewalk/lib/codewalk.jar
 codewalk/engine/            codewalk.py, walk_schema.py, walk_generator.py, consent.py, page.html, prompts/, examples/
 codewalk/starter/codewalk-starter/
-codewalk/plantuml/          plantuml-mit-1.2026.9.jar, NOTICE.txt, licence texts
+codewalk/plantuml/          plantuml-mit-1.2026.9.jar, NOTICE.txt, license texts
 codewalk/LICENSE.md  PRIVACY.md  THIRD-PARTY-NOTICES.md
 ```
 
@@ -188,9 +188,13 @@ codewalk/LICENSE.md  PRIVACY.md  THIRD-PARTY-NOTICES.md
 William Molodchenko, molodchw@gmail.com. Bug reports and questions about the plugin are also welcome as
 GitHub issues: https://github.com/Will-Mld/idea-codewalk/issues
 
-## Licence
+## License
 
 Free to use for any purpose, commercial included. The source is available under the same terms as Codewalk
 (PolyForm Strict 1.0.0 with an additional permission, noncommercial). See [LICENSE.md](LICENSE.md).
+
+The free use in section 1 of LICENSE.md covers the plugin as the licensor distributes it (JetBrains Marketplace or
+this repository's releases). A plugin you build yourself from this source falls under the code license instead
+(Appendix A of LICENSE.md): noncommercial use only.
 
 Copyright 2026 William Molodchenko (molodchw@gmail.com)

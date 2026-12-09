@@ -112,7 +112,7 @@ final class EditorFollower implements Disposable {
             reset();
             return false;
         }
-        // Opens without focus and centres the line. Not FileEditorManager.openTextEditor(descriptor, focus): deprecated
+        // Opens without focus and centers the line. Not FileEditorManager.openTextEditor(descriptor, focus): deprecated
         // in 2026.3, and its non-blocking replacement (requestOpenTextEditor) is not in 2026.2, which we still support.
         OpenFileDescriptor d = new OpenFileDescriptor(project, t.file(), t.line(), 0);
         d.setScrollType(ScrollType.CENTER);
