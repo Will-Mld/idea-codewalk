@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>dev.arahet.codewalk</id>
   <name>Codewalk</name>
-  <version>0.1.0</version>
+  <version>0.1.1</version>
   <vendor url="https://github.com/Will-Mld/idea-codewalk">William Molodchenko</vendor>
   <description><![CDATA[
 <p><b>Narrated, step-by-step code walks inside the IDE.</b> A walk is a guided tour of a project's code: short spoken
@@ -35,6 +35,8 @@ See the license and privacy notice included with the plugin.</p>
 <a href="https://github.com/Will-Mld/idea-codewalk/blob/main/THIRD-PARTY-NOTICES.md">Third-party notices</a></p>
   ]]></description>
   <change-notes><![CDATA[
+<p><b>0.1.1</b>: after a spoken answer, Play goes on with the walk from where it was paused (it stayed silent on the same
+phrase).</p>
 <p><b>0.1.0</b>: first release. Walk player in a tool window, editor following, floating diagram with click-to-code,
 contents tree, quick answers and Go deeper, new walks from prompts, settings import/export, consent before any data
 leaves the computer.</p>

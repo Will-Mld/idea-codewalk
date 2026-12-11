@@ -1,6 +1,6 @@
 # Codewalk plugin: Privacy notice
 
-Version 0.1.0. Developer: William Molodchenko.
+Version 0.1.1. Developer: William Molodchenko.
 
 **Summary:** the developer collects nothing. The plugin has no telemetry, no analytics and no account. Data leaves your
 computer only for the services you set up and allow, under your own accounts.

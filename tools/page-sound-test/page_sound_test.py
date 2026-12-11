@@ -14,6 +14,17 @@ real clip is used. Chrome runs headless and muted with its own profile; it and t
   3 a page where the browser refuses sound without a click: it says so (audio-blocked), nothing else plays
   4 Play pressed in that page does the rest (the click case the old behavior was made for): not automated
 
+The second bug this guards (found live 11 Dec 2026, in 0.1.0): a spoken answer takes the page's only audio element, so
+Play after it found no phrase to resume: "playing", no sound, for good. The page now loads the phrase again and goes on
+from where it was paused.
+
+  5 a question while the walk is paused, the answer spoken to its end, Play: the phrase goes on from its place, then the next one
+  6 a question while a phrase plays, the answer stopped with Stop answer, Play: the same
+  7 a second answer before the first one ends, Play: the phrase still goes on from its own place, not from the answer's
+  8 the phrase had already been heard to its end before the question: Play moves on and does not repeat it
+  9 the page is opened again during the answer, then Play from outside the page: the phrase plays and the walk moves on
+ 10 a second, silent page is open: Play after the answer sounds in one page only
+
 Usage (Windows Python): page_sound_test.py --page <page.html> [--engine <folder with codewalk.py>] [--walk <walk.json>]
           [--chrome <chrome.exe>] [--out <results.txt>] [--keep]
 """
@@ -66,21 +77,22 @@ def free_port():
 
 
 class Player:
-    def __init__(self, name):
+    def __init__(self, name, seconds=2.0, answers=(), walk=None):
+        self.walk = walk = str(walk or a.walk)
         self.dir = T / name
         (self.dir / "player").mkdir(parents=True)
         cache = self.dir / "tts-cache"; cache.mkdir()
-        for ph in phrases(a.walk):                            # every phrase gets a 2 s clip, named like the engine's
-            key = hashlib.sha256(f"{VOICE}\n{ph['text']}".encode("utf-8")).hexdigest()[:24]
-            silent_clip(cache / f"{key}.mp3")
-            (cache / f"{key}.json").write_text(json.dumps({"voice": VOICE, "text": ph["text"], "durationSec": 2.0}), encoding="utf-8")
+        for text, sec in [(ph["text"], seconds) for ph in phrases(walk)] + list(answers):   # silent clips, named like the engine's
+            key = hashlib.sha256(f"{VOICE}\n{text}".encode("utf-8")).hexdigest()[:24]
+            silent_clip(cache / f"{key}.mp3", sec)
+            (cache / f"{key}.json").write_text(json.dumps({"voice": VOICE, "text": text, "durationSec": sec}), encoding="utf-8")
         (self.dir / "consent.json").write_text('{"azure": true, "claude": false}\n', encoding="utf-8")
         self.port = free_port()
         env = {k: v for k, v in os.environ.items() if not k.startswith("CODEWALK_")}
         env.update(CODEWALK_KEY_FILE=str(self.dir / "no-key.env"), CODEWALK_CONSENT_FILE=str(self.dir / "consent.json"),
                    CODEWALK_CACHE_DIR=str(cache), CODEWALK_IDEA_LAUNCHER="disabled", CODEWALK_PAGE=str(Path(a.page).resolve()),
                    PYTHONIOENCODING="utf-8")
-        cmd = [sys.executable, "-X", "utf8", "-E", "-s", "-B", str(Path(a.engine) / "codewalk.py"), "serve", "--script", a.walk,
+        cmd = [sys.executable, "-X", "utf8", "-E", "-s", "-B", str(Path(a.engine) / "codewalk.py"), "serve", "--script", walk,
                "--port", str(self.port), "--run-dir", str(self.dir / "player"), "--positions", str(self.dir / "positions"),
                "--voice", VOICE, "--no-ide", "--ide-start", "never", "--answerer", "off"]
         self.out = open(self.dir / "player.out", "wb")
@@ -128,6 +140,7 @@ def stop(p):
 
 def pages_ready(t): return [e.get("pageId") for e in t if e.get("kind") == "page" and e.get("event") == "page-ready"]
 def started(t, pid=None): return [e for e in t if e.get("kind") == "page" and e.get("event") == "audio-started" and (pid is None or e.get("pageId") == pid)]
+def page_events(t, name, kind="phrase"): return [e for e in t if e.get("kind") == "page" and e.get("event") == name and e.get("audioKind") == kind]
 def phrase_events(t): return [e for e in t if e.get("kind") == "event" and e.get("type") == "phrase"]
 
 
@@ -176,6 +189,96 @@ try:
     check("3 a browser that wants a click: the page reports the sound as blocked", bool(blocked), [e.get("event") for e in t if e.get("kind") == "page"])
     check("3 nothing plays there and the walk waits for Play", not started(t), started(t))
     stop(C)
+
+    # 5-10: Play after a spoken answer ----------------------------------------------------------------------------------
+    ONE, TWO = "The first answer.", "The second answer."
+
+    def playing(pl, pid, after=0):
+        return pl.wait(lambda t: [e for e in page_events(t[after:], "audio-started") if e.get("phraseId") == pid], 12)
+
+    def begin(name, **kw):
+        """A player with one page that plays the first phrase (6 s clips)."""
+        pl = Player(name, seconds=6.0, answers=((ONE, 1.5), (TWO, 1.5)), **kw)
+        pg = page(pl, "A")
+        check(f"{name[1:]} (setup) the page connects", bool(pl.wait(lambda t: pages_ready(t), 20)))
+        pl.cmd("goto", phrase=ids[0])
+        check(f"{name[1:]} (setup) the first phrase plays", bool(playing(pl, ids[0])))
+        return pl, pg
+
+    def paused_at(pl):
+        e = pl.wait(lambda t: page_events(t, "audio-paused"), 6)
+        return e[-1]["currentTime"] if e else None
+
+    def ask(pl, text="Why?"):
+        pl.cmd("ask", text=text)
+        return pl.wait(lambda t: [e for e in t if e.get("kind") == "event" and e.get("type") == "question"], 6)[-1]["question"]["id"]
+
+    def answering(pl, n=1):
+        return pl.wait(lambda t: len(page_events(t, "audio-started", "answer")) >= n, 8)
+
+    def resumes(pl, n, at, play=True):
+        """Play: the first phrase sounds again from `at`, plays to its end, and the next phrase follows."""
+        mark = len(pl.trace())
+        if play: pl.cmd("play")
+        hit = pl.wait(lambda t: [e for e in t[mark:] if e.get("kind") == "page" and e.get("event") in ("audio-started", "audio-resumed")
+                                 and e.get("audioKind") == "phrase" and e.get("phraseId") == ids[0]], 5)
+        check(f"{n} Play after the answer: the phrase sounds again", bool(hit), [(e.get("kind"), e.get("type") or e.get("event")) for e in pl.trace()[mark:]])
+        check(f"{n} it goes on from where it was paused ({at} s)", bool(hit) and at is not None and abs(hit[0]["currentTime"] - at) < 0.5, hit and hit[0].get("currentTime"))
+        check(f"{n} the walk moves on to the next phrase", bool(pl.wait(lambda t: [e for e in phrase_events(t[mark:]) if e.get("phraseId") == ids[1]], 12)))
+
+    P, A = begin("p5")
+    time.sleep(1.5); P.cmd("pause"); at = paused_at(P)
+    P.cmd("answer", qid=ask(P), text=ONE)
+    check("5 the answer is spoken to its end", bool(answering(P)) and bool(P.wait(lambda t: page_events(t, "audio-ended", "answer"), 8)))
+    P.wait(lambda t: [e for e in t if e.get("type") == "answer-done"], 5)
+    resumes(P, 5, at); stop(A)
+
+    P, A = begin("p6")
+    time.sleep(1.5); q = ask(P); at = paused_at(P)
+    check("6 a question pauses the phrase", at is not None and at > 0.8, at)
+    P.cmd("answer", qid=q, text=ONE); answering(P); P.cmd("stop-answer")
+    P.wait(lambda t: [e for e in t if e.get("type") == "answer-done"], 5)
+    resumes(P, 6, at); stop(A)
+
+    P, A = begin("p7")
+    time.sleep(2.0); P.cmd("pause"); at = paused_at(P)
+    q = ask(P); P.cmd("answer", qid=q, text=ONE); answering(P); P.cmd("answer", qid=q, text=TWO)
+    check("7 the second answer is spoken", bool(answering(P, 2)) and bool(P.wait(lambda t: page_events(t, "audio-ended", "answer"), 8)))
+    P.wait(lambda t: [e for e in t if e.get("type") == "answer-done"], 5)
+    resumes(P, 7, at); stop(A)
+
+    w = json.loads(Path(a.walk).read_text(encoding="utf-8"))                  # the same walk, waiting after its first phrase
+    w["chapters"][0]["items"][0]["phrases"][0]["pauseAfter"] = True
+    w2 = Path(a.walk).with_name(f"page-sound-test-{os.getpid()}.walk.json")   # beside the walk: its root and diagrams are relative
+    w2.write_text(json.dumps(w), encoding="utf-8")
+    try:
+        P, A = begin("p8", walk=w2)
+        check("8 (setup) the walk waits after the phrase", bool(P.wait(lambda t: [e for e in t if e.get("type") == "pause" and e.get("source") == "script"], 12)))
+        P.cmd("answer", qid=ask(P), text=ONE)
+        P.wait(lambda t: [e for e in t if e.get("type") == "answer-done"], 10)
+        mark = len(P.trace()); P.cmd("play")
+        check("8 Play moves on to the next phrase", bool(P.wait(lambda t: [e for e in page_events(t[mark:], "audio-started") if e.get("phraseId") == ids[1]], 10)))
+        again = [e for e in page_events(P.trace()[mark:], "audio-started") if e.get("phraseId") == ids[0]]
+        check("8 the phrase already heard is not repeated", not again, again); stop(A)
+    finally:
+        w2.unlink(missing_ok=True)
+
+    P, A = begin("p9")
+    time.sleep(1.5); P.cmd("pause"); paused_at(P)
+    P.cmd("answer", qid=ask(P), text=ONE); answering(P); stop(A)
+    n = len(pages_ready(P.trace())); B = page(P, "B")
+    check("9 the page is open again", bool(P.wait(lambda t: len(pages_ready(t)) > n, 20)))
+    time.sleep(0.5); P.cmd("stop-answer"); time.sleep(0.5)
+    resumes(P, 9, 0.0); stop(B)                                               # a fresh page starts the phrase again, as it always did
+
+    P, A = begin("p10")
+    a_id = pages_ready(P.trace())[0]; B = page(P, "B")
+    check("10 (setup) a second page connects", bool(P.wait(lambda t: len(pages_ready(t)) > 1, 20)))
+    P.cmd("pause"); at = paused_at(P)
+    P.cmd("answer", qid=ask(P), text=ONE); P.wait(lambda t: [e for e in t if e.get("type") == "answer-done"], 10)
+    mark = len(P.trace()); resumes(P, 10, at)
+    who = {e.get("pageId") for e in P.trace()[mark:] if e.get("event") in ("audio-started", "audio-resumed")}
+    check("10 only one page has the sound", who == {a_id}, who); stop(A); stop(B)
 finally:
     for p in procs: stop(p)
     say(f"{passed} passed, {failed} failed")

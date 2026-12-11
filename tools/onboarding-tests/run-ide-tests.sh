@@ -18,7 +18,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."                                  # idea-plugin
 source ./build.local.sh                                     # IDE, IDEW, WJ (this machine's paths)
-ZIP=${1:-build/distributions/codewalk-0.1.0.zip}
+ZIP=${1:-build/distributions/codewalk-0.1.1.zip}
 STAMP=$(date +%Y%m%d-%H%M%S)
 EVID=${2:-build/onboarding-evidence/onboarding-$STAMP}
 KEEP=${3:-}
