@@ -191,6 +191,32 @@ public final class WalkChanger {
         }
     }
 
+    /** Files that build tools, the CI or coding agents act on by themselves: the engine's list (walk_share.py, ACTIVE), which an import warns about too. */
+    static final Set<String> ACTIVE = Set.of("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "package.json", "makefile",
+            "build.xml", "cmakelists.txt", "cargo.toml", "pyproject.toml", "setup.py", "conftest.py", "jenkinsfile", "dockerfile",
+            "gradlew", "mvnw", "claude.md", "agents.md", "gemini.md", "skill.md", "copilot-instructions.md");
+    static final List<String> ACTIVE_KINDS = List.of(".gradle", ".gradle.kts", ".sh", ".bat", ".cmd", ".ps1");
+
+    /** Whether something may act on this file by itself: a known name or kind, or anything in a folder or file that starts with a dot. */
+    public static boolean isActive(String path) {
+        String[] parts = path.split("/");
+        String name = parts.length == 0 ? "" : parts[parts.length - 1].toLowerCase(Locale.ROOT);
+        return ACTIVE.contains(name) || ACTIVE_KINDS.stream().anyMatch(name::endsWith) || java.util.Arrays.stream(parts).anyMatch(x -> x.startsWith("."));
+    }
+
+    /** The new files that something may act on by itself: the listener is warned about these by name. */
+    public static List<String> activeFiles(Change c) { return c.files().stream().map(NewFile::path).filter(WalkChanger::isActive).toList(); }
+
+    /** The question before new files are created. */
+    public static String filesQuestion(Change c, String base) {
+        StringBuilder s = new StringBuilder("For your request, the agent also wants to create in ").append(base).append(":\n\n");
+        for (NewFile f : c.files()) s.append(f.path()).append("  (").append(f.content().lines().count()).append(" lines)\n");
+        List<String> active = activeFiles(c);
+        if (!active.isEmpty()) s.append("\nBe careful with ").append(String.join(", ", active)).append(": build tools or coding agents read ")
+                .append(active.size() == 1 ? "such a file by themselves and may do what it says. Create it only if you asked for it.\n" : "such files by themselves and may do what they say. Create them only if you asked for them.\n");
+        return s.append("\nNothing that exists is overwritten. Create ").append(c.files().size() == 1 ? "this file?" : "these files?").toString();
+    }
+
     private static Path target(NewFile f, Path codeRoot, Path projectRoot) throws Refused {
         String p = f.path();
         if (p.length() > 200 || p.startsWith("/") || p.indexOf(':') >= 0 || p.chars().anyMatch(Character::isISOControl))

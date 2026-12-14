@@ -1004,6 +1004,12 @@ public final class OnboardingSelfTest implements ApplicationStarter {
         discuss(p, "With a file, refused");
         boolean kept = waitFor(60, () -> lastQa(p, "✋ With a file, refused", "note").contains("you didn't allow the new files"));
         check("change: a new file is asked about first, by name; No creates nothing and changes nothing", kept && DIALOGS.stream().anyMatch(m -> m.contains("notes/example.md")) && !Files.exists(made.getParent())
+                && names(dir).stream().noneMatch(n -> n.contains(".v3.")) && DIALOGS.stream().noneMatch(m -> m.contains("Be careful")), DIALOGS.toString());
+        nextAnswer(1, withFile.replace("notes/example.md", "CLAUDE.md"));
+        DIALOGS.clear();
+        discuss(p, "With an agent file");
+        boolean warned = waitFor(60, () -> lastQa(p, "✋ With an agent file", "note").contains("you didn't allow the new files"));
+        check("change: a file that agents or build tools act on is named in a warning; No creates nothing", warned && DIALOGS.stream().anyMatch(m -> m.contains("Be careful with CLAUDE.md: build tools or coding agents read such a file by themselves")) && !Files.exists(code.resolve("CLAUDE.md"))
                 && names(dir).stream().noneMatch(n -> n.contains(".v3.")), DIALOGS.toString());
         answer = m -> 0;
         nextAnswer(1, withFile);

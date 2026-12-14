@@ -1,13 +1,13 @@
 <idea-plugin>
   <id>dev.arahet.codewalk</id>
   <name>Codewalk</name>
-  <version>0.2.2</version>
+  <version>0.2.3</version>
   <vendor url="https://github.com/Will-Mld/idea-codewalk">William Molodchenko</vendor>
   <category>AI-Powered</category>
   <description><![CDATA[
-<p><b>Narrated code walkthroughs inside the IDE.</b> A walk is a guided tour of a codebase: short spoken phrases, each
-pointing at the lines it explains, with diagrams. Use it for onboarding, to understand unfamiliar code, or to explain
-your own.</p>
+<p><b>Narrated code walkthroughs inside the IDE.</b> A walk is a guided audio tour of a codebase: short spoken phrases, each
+pointing at the lines it explains, with diagrams. Use it for onboarding and learning, to understand unfamiliar code, or to
+explain and present your own.</p>
 <p>As a walk plays, the editor opens and highlights the code being narrated, without taking focus while you type. A
 floating, semi-transparent window shows the matching part of a diagram. Click a box in the diagram to open its code.</p>
 <ul>
@@ -42,6 +42,9 @@ See the license and privacy notice included with the plugin.</p>
 <a href="https://github.com/Will-Mld/idea-codewalk/blob/main/THIRD-PARTY-NOTICES.md">Third-party notices</a></p>
   ]]></description>
   <change-notes><![CDATA[
+<p><b>0.2.3</b>: if an agent wants to create a file that build tools or coding agents act on by themselves, such as
+<code>CLAUDE.md</code> or a build file, the question warns about it by name. Looking at a walk file before an import changes nothing on
+the disk, and Replace notices every change to the old walk.</p>
 <p><b>0.2.2</b>: the <b>Script</b> text and the <b>Contents</b> part of the panel fold and unfold (click the arrow); the walk goes on while they are folded.
 <b>Chapters only</b> folds the contents to the chapter titles and keeps the playing chapter open.
 Long walk names show in full, with the version, as a tooltip on the walk list and on each of its rows.

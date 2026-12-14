@@ -1494,8 +1494,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
                     if (!wanted.isEmpty() && !wanted.equals(allowed)) {
                         boolean[] yes = {false};
                         ApplicationManager.getApplication().invokeAndWait(() -> yes[0] = !disposed && generation == connectionGeneration && id.equals(changing)
-                                && Messages.showDialog(project, "For your request, the agent also wants to create in " + base + ":\n\n" + wanted + "\n\nNothing that exists is overwritten. Create "
-                                        + (c.files().size() == 1 ? "this file?" : "these files?"), "Codewalk: New Files", new String[]{"Create", "Cancel the Change"}, 1, Messages.getQuestionIcon()) == 0,
+                                && Messages.showDialog(project, WalkChanger.filesQuestion(c, base), "Codewalk: New Files", new String[]{"Create", "Cancel the Change"}, 1,
+                                        WalkChanger.activeFiles(c).isEmpty() ? Messages.getQuestionIcon() : Messages.getWarningIcon()) == 0,
                                 com.intellij.openapi.application.ModalityState.defaultModalityState());
                         if (!yes[0]) { postForConnection(generation, () -> { if (id.equals(changing)) endChange(id, "Nothing was changed: you didn't allow the new files."); }); return; }
                         allowed = wanted;

@@ -68,6 +68,19 @@ final class ChangeChecks {
         // ---- a walk to change, through the shipped engine
         Path engine = Path.of(System.getProperty("codewalk.engine", "engine-not-set")).toAbsolutePath();
         if (!Files.isRegularFile(engine.resolve("codewalk.py"))) { System.out.println("SKIP change: no engine here"); return; }
+        // ---- files that build tools or agents act on: the same list as the engine's, and a warning in the question
+        String share = Files.readString(engine.resolve("walk_share.py"));
+        java.util.Set<String> names = new java.util.TreeSet<>(), kinds = new java.util.TreeSet<>();
+        var quoted = java.util.regex.Pattern.compile("\"([^\"]+)\"");
+        var m1 = quoted.matcher(share.substring(share.indexOf("\nACTIVE = {"), share.indexOf("}", share.indexOf("\nACTIVE = {")))); while (m1.find()) names.add(m1.group(1));
+        var m2 = quoted.matcher(share.substring(share.indexOf("\nACTIVE_KINDS = ("), share.indexOf(")", share.indexOf("\nACTIVE_KINDS = (")))); while (m2.find()) kinds.add(m2.group(1));
+        CoreChecks.check("change: the list of files that something acts on is the engine's", names.equals(new java.util.TreeSet<>(WalkChanger.ACTIVE)) && kinds.equals(new java.util.TreeSet<>(WalkChanger.ACTIVE_KINDS)) && names.size() > 15);
+        CoreChecks.check("change: agent, CI and build files are seen at any depth and in any case; notes and sources are not", java.util.stream.Stream.of("CLAUDE.md", "docs/Agents.MD", ".mcp.json", ".github/workflows/x.yml",
+                "a/.cursor/rules.md", "build.gradle.kts", "x/deploy.SH", "Dockerfile").allMatch(WalkChanger::isActive) && java.util.stream.Stream.of("notes/example.md", "src/Main.java", "docs/claude-notes.md", "a.b/c.txt").noneMatch(WalkChanger::isActive));
+        String ask = WalkChanger.filesQuestion(WalkChanger.parse("{\"reply\":\"r\",\"files\":[{\"path\":\"notes/a.md\",\"content\":\"x\"},{\"path\":\"CLAUDE.md\",\"content\":\"x\\ny\"}]}"), "D:/p");
+        String plain = WalkChanger.filesQuestion(WalkChanger.parse("{\"reply\":\"r\",\"files\":[{\"path\":\"notes/a.md\",\"content\":\"x\"}]}"), "D:/p");
+        CoreChecks.check("change: the question names each file and warns about the active one only", ask.contains("notes/a.md  (1 lines)") && ask.contains("CLAUDE.md  (2 lines)") && ask.contains("Be careful with CLAUDE.md: ") && ask.endsWith("Create these files?")
+                && !plain.contains("Be careful") && plain.endsWith("Create this file?"));
         Path project = Files.createTempDirectory("cw-change ü ").toRealPath(), outside = Files.createTempDirectory("cw-change-outside").toRealPath();
         try {
             Path code = Files.createDirectories(project.resolve("src")), dir = Files.createDirectories(project.resolve("walks/w"));
