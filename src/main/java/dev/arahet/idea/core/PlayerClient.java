@@ -95,7 +95,7 @@ public final class PlayerClient {
     /** The only commands the plugin sends (the player's names, see PLAYER-API.md). */
     public static final java.util.Set<String> COMMANDS = java.util.Set.of(
             "play", "pause", "continue", "next", "prev", "next-chapter", "prev-chapter", "restart-chapter",
-            "next-item", "prev-item", "goto", "discuss", "ask", "answer", "speed", "voice", "stop-answer");
+            "next-item", "prev-item", "goto", "discuss", "reload", "ask", "answer", "speed", "voice", "sound", "stop-answer");
 
     /** Sends one command without arguments. See {@link #command(String, com.google.gson.JsonObject)}. */
     static final java.util.regex.Pattern SOURCE = java.util.regex.Pattern.compile("[a-z][a-z0-9:-]{0,62}");

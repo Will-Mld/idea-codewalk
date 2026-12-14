@@ -8,6 +8,11 @@ package dev.arahet.idea.core;
 public final class UiText {
     private UiText() {}
 
+    /** Text from a file inside a tooltip (which Swing shows as HTML if it starts with "<html>"): every markup character escaped. */
+    public static String escape(String s) {
+        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
     public static String plain(String s) {
         return s != null && s.startsWith("<") ? "​" + s : s;
     }

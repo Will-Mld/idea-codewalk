@@ -42,7 +42,7 @@ final class WelcomeCard extends JPanel implements Scrollable {
     private final JBLabel[] icons = new JBLabel[4];         // Python, Voice, Quick answers, Go deeper
     private final WrapText[] lines = new WrapText[4];
 
-    WelcomeCard(Project project, Runnable onHide) {
+    WelcomeCard(Project project, Runnable onHide, Runnable onImport) {
         this.project = project;
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBorder(JBUI.Borders.empty(8, 10));
@@ -79,6 +79,8 @@ final class WelcomeCard extends JPanel implements Scrollable {
         add(buttons(button("Open Sample Walk…", () -> OpenSampleWalk.run(project))));
         add(text("A small project whose walk plays at once: captions, or a voice once it is set up. Its second chapter is a "
                 + "tour of this panel and its settings."));
+        add(buttons(button("Import a Walk…", onImport)));
+        add(text("Did someone send you a walk (a .codewalk.zip file)? It is added to this project, and you can listen at once."));
         add(gap());
         add(buttons(button("Hide This Card", onHide)));
         add(text("The ? in the panel's title bar brings it back."));

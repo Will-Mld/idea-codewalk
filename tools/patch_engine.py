@@ -2,10 +2,11 @@
 
 Usage: python3 -I patch_engine.py <engine-src> <engine-out>
 
-- Copies only what the player and `generate` need: codewalk.py, walk_schema.py, walk_generator.py, consent.py,
+- Copies only what the player, `generate`, `pack` and `import` need: codewalk.py, walk_schema.py, walk_generator.py,
+  walk_share.py and bundles.py (walks as files; its checks of untrusted files), consent.py,
   page.html, LICENSE, and ADDITIONAL-PERMISSION.md (B5 D3: the code license is LICENSE plus that permission) with the
   licensor's email address taken out (B6: nothing in the plugin carries an email address).
-  Left out: bootstrap.py (it downloads demo sources and sets up WSL/IDEA), bundles.py (export only), mcp_server.py, process_identity.py,
+  Left out: bootstrap.py (it downloads demo sources and sets up WSL/IDEA), mcp_server.py, process_identity.py,
   the demo walks' third-party notices (no demo walk ships).
 - The Azure key comes from the environment (CODEWALK_SPEECH_KEY / CODEWALK_SPEECH_REGION, set by the plugin for the
   player process only), so it is never written to a file. The region must be a plain region name.
@@ -20,7 +21,7 @@ import sys
 from pathlib import Path
 
 src, out = Path(sys.argv[1]), Path(sys.argv[2])
-KEEP = ["codewalk.py", "walk_schema.py", "walk_generator.py", "consent.py", "page.html", "LICENSE"]
+KEEP = ["codewalk.py", "walk_schema.py", "walk_generator.py", "walk_share.py", "bundles.py", "consent.py", "page.html", "LICENSE"]
 if out.exists():
     shutil.rmtree(out)
 out.mkdir(parents=True)

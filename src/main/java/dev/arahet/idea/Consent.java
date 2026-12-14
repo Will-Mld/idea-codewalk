@@ -69,4 +69,20 @@ final class Consent {
                 + " (your own account) to write the walk. It may write inside this project and is told to write only walks/<name>/.";
     }
     static String generateKey(String provider) { return "generate:" + provider; }
+
+    static String changeKey(String provider) { return "change:" + provider; }
+
+    /** ✋ Discuss: an agent reads the walk and the project, and Codewalk writes the new version. */
+    static boolean change(Project project, String provider) {
+        CodewalkSettings s = CodewalkSettings.get();
+        if (s.hasConsent(changeKey(provider))) return true;
+        int r = Messages.showDialog(project,
+                "To change a walk, Codewalk runs the " + cli(provider) + " on this computer, signed in with your own account. Your note, the "
+                + "narrated phrase, the walk and the project files it reads go to " + company(provider) + " under your account's terms.\n\n"
+                + "The agent gets read-only tools. Codewalk itself writes the change: a new version beside the old one, which is never "
+                + "overwritten. It asks you before it creates any other file. Allow?",
+                "Codewalk: Change Walks with " + company(provider), new String[]{"Allow", "Not Now"}, 1, Messages.getQuestionIcon());   // Enter never grants
+        if (r == 0) { s.grantConsent(changeKey(provider)); return true; }
+        return false;
+    }
 }

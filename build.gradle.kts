@@ -62,7 +62,7 @@ tasks.withType<JavaCompile>().configureEach {
 val engineBase = layout.buildDirectory.dir("engine")
 val prepareEngine = tasks.register<Exec>("prepareEngine") {
     description = "Copies the repository's engine for the plugin (tools/patch_engine.py)"
-    inputs.files(listOf("codewalk.py", "walk_schema.py", "walk_generator.py", "consent.py", "page.html", "LICENSE", "ADDITIONAL-PERMISSION.md").map { File(repoRoot, it) })
+    inputs.files(listOf("codewalk.py", "walk_schema.py", "walk_generator.py", "walk_share.py", "bundles.py", "consent.py", "page.html", "LICENSE", "ADDITIONAL-PERMISSION.md").map { File(repoRoot, it) })
     inputs.file("tools/patch_engine.py")
     outputs.dir(engineBase)
     doFirst { engineBase.get().asFile.deleteRecursively() }

@@ -142,7 +142,7 @@ public final class CodewalkConfigurable implements Configurable {
                 .addLabeledComponent("Claude session in WSL distro:", t2Wsl)
                 .addSeparator()
                 .addComponent(new JBLabel("<html><b>Walk generation</b></html>"))
-                .addComponent(note("\"＋\" (New walk) in the panel writes a walk for this project from a prompt."))
+                .addComponent(note("\"＋\" (New walk) in the panel writes a walk for this project from a prompt. The same agent makes the changes you ask for in ✋ Discuss, Ask or Go deeper."))
                 .addLabeledComponent("Generate with:", genProvider)
                 .addLabeledComponent("Model / effort:", pair(genModel, genEffort))
                 .addLabeledComponent("Your prompts folder (*.md; blank = <project>/.codewalk/prompts):", promptsDir)

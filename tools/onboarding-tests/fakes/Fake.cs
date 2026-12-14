@@ -58,6 +58,27 @@ static class Fake {
                         + ", \"authMethod\": \"claude.ai\", \"email\": \"leak-check@example.invalid\", \"orgName\": \"LEAKCHECK-ORG\"}");
                     return 0;
                 }
+                string prompt = args.Length > 0 && args[0] == "-p" && (Get("changeMs", "") != "" || Get("quickMs", "") != "") ? Console.In.ReadToEnd() : "";
+                if (prompt.StartsWith("You change a Codewalk walk") && Get("changeMs", "") != "") {    // a walk change: answers change.1.json, then change.2.json, …
+                    File.AppendAllText(Path.Combine(dir, "change-prompts.log"), prompt + "\r\n=====\r\n");
+                    System.Threading.Thread.Sleep(int.Parse(Get("changeMs", "0")));
+                    for (int i = 1; i < 10; i++) {
+                        string f = Path.Combine(dir, "change." + i + ".json");
+                        if (!File.Exists(f)) continue;
+                        Console.WriteLine(File.ReadAllText(f));
+                        File.Delete(f);
+                        return 0;
+                    }
+                    return 3;
+                }
+                if (args.Length > 0 && args[0] == "-p" && Get("quickMs", "") != "") {     // an answer: the prompt is on stdin
+                    bool deeper = Array.IndexOf(args, "--resume") >= 0;
+                    System.Threading.Thread.Sleep(int.Parse(Get(deeper ? "deeperMs" : "quickMs", "0")));
+                    string says = Path.Combine(dir, deeper ? "deeper.txt" : "quick.txt");        // a test's own answer, used once
+                    if (File.Exists(says)) { Console.WriteLine(File.ReadAllText(says)); File.Delete(says); return 0; }
+                    Console.WriteLine(deeper ? "DEEPER ANSWER" : "QUICK ANSWER");
+                    return 0;
+                }
                 return 3;
             case "wsl":
                 if (joined == "-l -q") {            // wsl.exe writes UTF-16: the script must strip the NULs

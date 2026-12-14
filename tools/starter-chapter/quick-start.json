@@ -31,7 +31,7 @@
           },
           {
             "id": "q.p2",
-            "text": "At the top, pick a walk from the list and press Start. The plus button lets Codex or Claude Code write a new walk for this project, and the round arrow looks for walks again.",
+            "text": "At the top, pick a walk from the list and press Start. The plus button lets Codex or Claude Code write a new walk for this project, the round arrow looks for walks again, and the two arrows put a walk into a file for someone else, or import one.",
             "diagram": "q1-panel",
             "diagramComponents": [
               "walkrow"
@@ -56,7 +56,7 @@
           },
           {
             "id": "q.p5",
-            "text": "Discuss pauses the walk so you can leave a note on this phrase for the walk's next revision; the D key does the same. Speed and Voice change how it is read.",
+            "text": "Discuss pauses the walk and asks what should change in it. An agent writes a new version, and you go on from the same place. The D key does the same. Speed and Voice change how it is read; untick Voice, or press M, to go on without sound.",
             "diagram": "q1-panel",
             "diagramComponents": [
               "discuss"

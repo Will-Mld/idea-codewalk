@@ -31,7 +31,7 @@ public final class CoreChecks {
         else System.out.println("SKIP " + what);
     }
 
-    private static void check(String name, boolean ok) {
+    static void check(String name, boolean ok) {
         if (ok) passed++; else failed++;
         System.out.println((ok ? "PASS " : "FAIL ") + name);
     }
@@ -614,6 +614,8 @@ public final class CoreChecks {
         check("live: command to a stopped player reports -1", dead == -1);
 
         plantUmlChecks();
+        ChangeChecks.run(PY, WIN);
+        ShareChecks.run(PY);
         licenseFileChecks();
 
         System.out.println(passed + " passed, " + failed + " failed");

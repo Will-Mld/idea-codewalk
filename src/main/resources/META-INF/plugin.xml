@@ -1,29 +1,36 @@
 <idea-plugin>
   <id>dev.arahet.codewalk</id>
   <name>Codewalk</name>
-  <version>0.1.1</version>
+  <version>0.2.2</version>
   <vendor url="https://github.com/Will-Mld/idea-codewalk">William Molodchenko</vendor>
+  <category>AI-Powered</category>
   <description><![CDATA[
-<p><b>Narrated, step-by-step code walks inside the IDE.</b> A walk is a guided tour of a project's code: short spoken
-phrases, each pointing at the lines it talks about, organized in chapters and topics, with diagrams.</p>
+<p><b>Narrated code walkthroughs inside the IDE.</b> A walk is a guided tour of a codebase: short spoken phrases, each
+pointing at the lines it explains, with diagrams. Use it for onboarding, to understand unfamiliar code, or to explain
+your own.</p>
 <p>As a walk plays, the editor opens and highlights the code being narrated, without taking focus while you type. A
 floating, semi-transparent window shows the matching part of a diagram. Click a box in the diagram to open its code.</p>
 <ul>
-  <li>Play, pause and move by phrase, topic or chapter; a contents tree; speed and voice.</li>
+  <li>Play, pause and move by phrase, topic or chapter; a contents tree; speed, voice, and voice off.</li>
   <li>Ask a question at any moment. A quick answer comes from the Codex CLI or Claude Code; <i>Go deeper</i> sends it
       to a longer-running session you choose.</li>
+  <li><b>Discuss</b>: stop and say what should change in the walk. Codex or Claude prepares the change with read-only
+      tools, Codewalk checks it and loads the new version, and you go on from the same place. A request for a change in Ask works
+      too.</li>
   <li><b>＋ New walk</b>: the Codex CLI or Claude Code writes a walk of the open project from a built-in prompt, or from
       your own prompts in <code>.codewalk/prompts/</code>.</li>
+  <li>Give a walk to someone else as one file, with its diagrams and, if you choose, voice recordings and code; they import it
+      and listen.</li>
   <li>Settings import and export: copy your setup to another machine (program paths that don't exist there are
       detected again).</li>
 </ul>
 <p><b>Requirements:</b> Python 3.10 or newer. Optional: an Azure Speech key for narration (the free F0 tier works;
-without a key, walks play as captions); the Codex CLI or Claude Code for answers and new walks. New walks' diagrams
+without a key, walks play as captions); the Codex CLI or Claude Code for answers, changes and new walks. New walks' diagrams
 are drawn by PlantUML, which comes with the plugin (the PlantUML project's own MIT-edition release, with parts under
 the LGPL and the Eclipse Public License; see the third-party notices). Tested on Windows; the walk player also runs
 on Linux; macOS is not tested yet.</p>
 <p><b>Privacy:</b> nothing leaves your computer until you allow it. Narration sends phrase texts, and the answers it
-reads aloud, to Azure Speech; questions with the code lines they point at, and new walks, go to OpenAI or Anthropic
+reads aloud, to Azure Speech; questions with the code lines they point at, changes and new walks go to OpenAI or Anthropic
 through their CLI, under your own account. No telemetry. See the <a href="https://github.com/Will-Mld/idea-codewalk/blob/main/PRIVACY.md">privacy notice</a>,
 also included with the plugin.</p>
 <p><b>License:</b> the plugin is free to use for any purpose, commercial included. Its source code is
@@ -35,6 +42,21 @@ See the license and privacy notice included with the plugin.</p>
 <a href="https://github.com/Will-Mld/idea-codewalk/blob/main/THIRD-PARTY-NOTICES.md">Third-party notices</a></p>
   ]]></description>
   <change-notes><![CDATA[
+<p><b>0.2.2</b>: the <b>Script</b> text and the <b>Contents</b> part of the panel fold and unfold (click the arrow); the walk goes on while they are folded.
+<b>Chapters only</b> folds the contents to the chapter titles and keeps the playing chapter open.
+Long walk names show in full, with the version, as a tooltip on the walk list and on each of its rows.
+Importing a walk that has the same name asks <b>Replace</b>, <b>Keep both</b> or <b>Cancel</b>; Replace moves the old walk to
+<code>walks/.replaced/</code>, it never deletes it. The export dialog says how long recording will take, and the progress bar shows the
+phrase and the time left. Exporting a walk without its code files from a project that has no public address now asks first, because nobody
+else could import it. Asking for a change to a version of a walk when a newer version is in the same folder asks first (Switch to the newer version, Change anyway, or Cancel), because the change would not contain what the newer one changed. The README in an exported file names the menu entry, <b>Import a Walk…</b>.</p>
+<p><b>0.2.0</b>: <b>Give a walk to someone else.</b> &#8645; next to the walk list exports a walk to one file, with its
+diagrams and, if you want, the voice recordings and the code it shows; the listener imports it there (or on the welcome
+card) and presses Start. With recordings no Azure key is needed. <b>Voice on/off</b>: the Voice tick box, or M.</p>
+<p><b>Discuss changes the walk.</b> Say what should change, and Codex or Claude prepares it with read-only
+tools; Codewalk checks and writes a new version, loads it, and you go on from the same place (asks for your permission
+first). You can also type such a request into Ask or Go deeper: it is passed on. Ask opens the Q&amp;A tab, and Play goes back to Contents. A new Go deeper button sends a question straight to your
+session; Go deeper also goes on when you press it before the quick answer is in. Contents follows a changed walk, and
+the walk list shows versions. Continue plays a chapter that was added right after the one you finished.</p>
 <p><b>0.1.1</b>: after a spoken answer, Play goes on with the walk from where it was paused (it stayed silent on the same
 phrase).</p>
 <p><b>0.1.0</b>: first release. Walk player in a tool window, editor following, floating diagram with click-to-code,

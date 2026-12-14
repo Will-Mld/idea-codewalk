@@ -28,7 +28,14 @@ import java.util.concurrent.TimeUnit;
  */
 public final class NativePlayer {
     public record Config(String python, Path engineDir, Path script, Path projectRoot, Path stateDir,
-                         int portFrom, int portTo, String speechKey, String speechRegion) {}
+                         int portFrom, int portTo, String speechKey, String speechRegion, boolean sound) {
+        public Config(String python, Path engineDir, Path script, Path projectRoot, Path stateDir, int portFrom, int portTo, String speechKey, String speechRegion) {
+            this(python, engineDir, script, projectRoot, stateDir, portFrom, portTo, speechKey, speechRegion, true);
+        }
+    }
+
+    /** The narration's audio cache of a project: the player fills it, an export takes recordings from it. */
+    static Path audioCache(Path stateDir) { return stateDir.resolve("tts-cache"); }
 
     public static final class Running {
         public final Process process;
@@ -56,6 +63,7 @@ public final class NativePlayer {
                 "--script", c.script().toString(), "--project-root", c.projectRoot().toString(), "--port", String.valueOf(port),
                 "--run-dir", runDir.resolve("player").toString(), "--positions", positions.toString()));
         if (!wrapper) cmd.addAll(List.of("--no-ide", "--ide-start", "never", "--answerer", "off"));   // the wrapper adds these
+        if (!c.sound()) cmd.addAll(List.of("--sound", "off"));
         return cmd;
     }
 
@@ -96,7 +104,7 @@ public final class NativePlayer {
 
     private static Running startOn(Config c, int port, Duration readyTimeout) throws IOException {
         Path runDir = c.stateDir().resolve("runs").resolve("run-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")));
-        Path positions = c.stateDir().resolve("positions"), cache = c.stateDir().resolve("tts-cache");
+        Path positions = c.stateDir().resolve("positions"), cache = audioCache(c.stateDir());
         Files.createDirectories(runDir.resolve("player"));
         Files.createDirectories(positions);
         Files.createDirectories(cache);

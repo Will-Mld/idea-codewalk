@@ -340,12 +340,32 @@ public final class AnswerCli {
         }
     }
 
+    /**
+     * What an agent answers when the listener didn't ask a question but wants something made or changed. Ask and Go deeper
+     * only read; the panel then has the change made (as ✋ Discuss does), so the listener need not know which button does what.
+     */
+    public static final String CHANGE = "CODEWALK-CHANGE";
+    private static final String CHANGE_RULE = "If the listener doesn't ask a question but wants something made, added or changed "
+            + "(in this walk, a new example, a new file), don't do it and don't explain: answer only with the word " + CHANGE + ", and another agent makes it. "
+            + "A wish to see or understand something is a question.";
+    private static final String CHANGE_RULE_DEEPER = "If the listener doesn't ask a question but wants something made, added or changed (in this walk, a new example, "
+            + "a new file), another agent makes it: start your answer with a line that has only the word " + CHANGE + ". After that line, write for that agent, who doesn't know "
+            + "your conversation: what to add or change and where, the facts with the files and lines that show them, and the full text of every new file. "
+            + "A wish to see or understand something is a question.";
+
+    /** Null for an ordinary answer; for a request for a change, what the agent wrote for the one who makes it (may be empty). */
+    public static String changeNotes(String answer) {
+        if (answer == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^[\\s*_`#]*" + CHANGE + "(?![\\w-])[*_`]*[:.]?[*_`]*").matcher(answer);
+        return m.find() ? answer.substring(m.end()).strip() : null;
+    }
+
     /** A question for the primed quick-answer session (it already holds the project overview). */
     public static String primedPrompt(String question, String phraseText, String codeRef, String codeExcerpt) {
         StringBuilder s = new StringBuilder();
         s.append("Quick question while listening. Answer briefly (2-5 sentences, plain text, no markdown) from the project overview at the start ")
          .append("of this conversation, the narration and the excerpt below. Open at most one more file, and only if the answer depends on it. ")
-         .append("If you still can't answer, say so in one sentence and suggest \"Go deeper\". Refer to code as file:line. Do not change any files.\n\n");
+         .append("If you still can't answer, say so in one sentence and suggest \"Go deeper\". Refer to code as file:line. Do not change any files. ").append(CHANGE_RULE).append("\n\n");
         if (notBlank(phraseText)) s.append("Narrated phrase: ").append(phraseText.strip()).append("\n");
         if (notBlank(codeRef)) s.append("Code shown: ").append(codeRef).append("\n");
         if (notBlank(codeExcerpt)) s.append("```\n").append(codeExcerpt.strip()).append("\n```\n");
@@ -361,7 +381,8 @@ public final class AnswerCli {
                         : "Answer briefly (2-5 sentences, plain text, no markdown). This is a quick answer while the listener waits: answer only from "
                         + "the narration and the code excerpt below, without running commands or opening files. If they are not enough, say so in one "
                         + "sentence and suggest \"Go deeper\". Do not change any files.\n");
-        s.append("Refer to code as file:line where it helps. If the code does not show the answer, say so rather than guess.\n\n");
+        s.append("Refer to code as file:line where it helps. If the code does not show the answer, say so rather than guess.\n");
+        s.append(deeper ? CHANGE_RULE_DEEPER : CHANGE_RULE).append("\n\n");
         if (notBlank(phraseText)) s.append("Narrated phrase: ").append(phraseText.strip()).append("\n");
         if (notBlank(codeRef)) s.append("Code shown: ").append(codeRef).append("\n");
         if (notBlank(codeExcerpt)) s.append("```\n").append(codeExcerpt.strip()).append("\n```\n");

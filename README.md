@@ -17,7 +17,7 @@ IntelliJ IDEA 2026.2 or newer. **Settings › Plugins › ⚙ › Install Plugin
 Needed: Python 3.10 or newer (detected on first use; **⚙ › Python** if it is somewhere unusual).
 Optional:
 - an Azure Speech key for narration (the free F0 tier is enough). Without one, walks play as captions;
-- the Codex CLI or Claude Code, signed in, for answers and new walks.
+- the Codex CLI or Claude Code, signed in, for answers, changes to a walk (Discuss) and new walks.
 
 New walks' diagrams are drawn with PlantUML, which comes with the plugin (MIT edition, run with the IDE's own Java; see
 THIRD-PARTY-NOTICES.md). Graphviz is not needed; if it is installed, PlantUML uses it.
@@ -66,16 +66,53 @@ The panel lists the walks of the open project: `*.walk.json` files at the projec
 project, for example `walks/ignite-thin-client/` narrating `demo/ignite-2.17.0/`.
 
 - **Start** runs the walk player (the bundled engine, with your Python) on a local port; **Play / Pause**, phrase,
-  topic and chapter steps, the contents tree, speed and voice.
+  topic and chapter steps, the contents tree, speed and voice. The **Voice** tick box (or **M**) switches the voice off and
+  on at any moment; without it the text shows and moves on by itself, and no text goes to Azure Speech.
+- The **Script** text (the phrase being spoken) folds and unfolds with the arrow above it, and so does **Contents** with the Q&A; the walk goes on, and the setting is kept for all projects.
+  An answer opens a folded Q&A until the walk goes on. **Chapters only** folds the contents to the chapter titles; the chapter that is playing stays open.
+  A long walk name shows in full, with its version, as a tooltip on the walk list.
+- If you ask for a change while an older version is open and the folder has a newer one, Codewalk asks first: switch to the newer version, change the older one anyway, or cancel.
 - The editor follows the narration and highlights the lines, without taking focus while you type.
 - **Diagram**: a floating, semi-transparent window with the current diagram. Click a box to open its code.
 - **Ask**: type a question at any moment. A quick answer comes from the Codex CLI or Claude Code (one read-only
-  turn, with the current phrase and its lines) and is read aloud.
+  turn, with the current phrase and its lines) and is read aloud. Asking opens the **Q&A** tab; Play goes back to the
+  contents.
 - **Go deeper**: sends the question to a longer-running session you chose for this project (the Go deeper session:
-  a Codex app thread, a Claude Code session, or Claude Code in WSL).
-- **Discuss**: pause and leave a note on the current phrase, for the walk's next revision.
+  a Codex app thread, a Claude Code session, or Claude Code in WSL). The button next to **Ask** sends a new question
+  there at once, without a quick answer; the link under a question sends that one, also while its quick answer is on its way.
+- **Discuss**: pause and say what should change in this walk ("add a phrase about the error case", "explain this more
+  simply"). If no coding session is listening to the walk, the agent set for new walks (⚙ › Walk generation) makes the
+  change: it reads the walk and the project with read-only tools, and Codewalk writes and checks the new version beside
+  the old one, loads it, and you go on from the same place. Contents and the Q&A tab show what changed. It asks you before
+  it creates any other file. Works for walks started from the panel. You can also type the request into **Ask** or
+  **Go deeper**: if it asks for a change instead of an answer, it is passed on in the same way, with what Go deeper found
+  out. **✋ Make this change** under an answer does it by hand.
 - **Attach to a Running Player…** (lightning icon): connect to a player started outside the IDE
   (`python3 codewalk.py serve …` or `bootstrap.py run …`) by its port.
+
+## Exchanging walks
+
+**⇅** next to the walk list puts a walk into one file (`<name>-v<version>.codewalk.zip`) or adds a walk that someone sent you.
+
+- **Export This Walk…** The file always holds the walk, its diagrams and the project's name and Git address. You choose
+  what else goes in:
+  - *Voice recordings*: listeners then need no Azure key. Codewalk takes the recordings you already have, and can record the
+    missing phrases, or all of them again, with your key. Share recordings only if they were made with a paid Azure Speech key:
+    Microsoft doesn't allow it for the free tier. If you listened with a free key, set your paid key and record all again. The file says that the voice is synthetic.
+  - *The code files it shows*: for listeners who don't have the project. Include them only if you may share them. If the project
+    has no public Git address and you leave them out, Codewalk asks first, because nobody else could import the walk.
+
+  The dialog says how long recording will take (Azure Speech allows 18 phrases a minute), and the progress bar shows
+  "Recording phrase 23 of 75, about 3 minutes left".
+
+  Your questions and answers, your requests to agents, keys and other files never go in.
+- **Import a Walk…** (also on the welcome card) checks the file, shows what will be added and where, and asks. The walk then
+  stands in the list: press Start. If the project has the same code, the walk shows that code; if not, the code files that came with it.
+  Nothing in the project is overwritten. If the project already has a walk of that name, Codewalk asks **Replace**, **Keep both**
+  or **Cancel**. Replace moves the old walk, whole, to `walks/.replaced/` (never deleted) and says where it is. Import walks only from people you trust.
+
+From a terminal: `python3 codewalk.py pack` and `python3 codewalk.py import`
+([README of the engine](https://github.com/Will-Mld/arahet#exchange-walks)).
 
 ## Writing a new walk
 
@@ -102,7 +139,7 @@ A request file has `Name:`, `Purpose:`, `Depth:` and a numbered `Plan:`. Example
 | Voice | Narration on/off; Azure Speech key and region (kept in IDEA's password store) or a key file |
 | Quick answers | Claude Code or Codex CLI, their paths, model and effort |
 | Go deeper session | Per project: which session Go deeper uses (Codex app, Codex direct, Claude, Claude in WSL) |
-| Walk generation | Which CLI writes new walks, model and effort, your prompts folder |
+| Walk generation | Which CLI writes new walks and makes the changes you ask for in Discuss, model and effort, your prompts folder |
 | MCP | Allow control through IDEA's MCP server (off by default) |
 
 **Import / Export** copies the setup to another machine; program paths that don't exist there are detected again.
@@ -123,8 +160,8 @@ With IDEA's MCP server on (Settings › Tools › MCP Server), Codewalk adds too
 
 Nothing leaves your computer until you allow it, once per destination:
 - narration sends phrase texts, and the answers it reads aloud, to Azure Speech under your key;
-- questions, with the lines they point at, and new walks go to OpenAI or Anthropic through their CLI, under your
-  own account.
+- questions, with the lines they point at, changes to a walk (your note, the walk and the files the agent reads) and new
+  walks go to OpenAI or Anthropic through their CLI, under your own account.
 
 No telemetry. Details: [PRIVACY.md](PRIVACY.md).
 

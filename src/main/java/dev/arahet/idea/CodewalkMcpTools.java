@@ -110,7 +110,7 @@ public final class CodewalkMcpTools implements McpToolsProvider {
             }),
             tool("codewalk_go_deeper", "Codewalk: send a question to this project's Go deeper session (like the Go deeper link). Needs a Go deeper session and an earlier Go deeper consent.",
                     true, "{\"qid\":{\"type\":\"string\"}}", Set.of("qid"), (p, a) -> checked(p.mcpGoDeeper(a.id("qid")))),
-            tool("codewalk_discuss", "Codewalk: stop and discuss (pause, then a note to the walk's author), like ✋ Discuss without its dialog.",
+            tool("codewalk_discuss", "Codewalk: stop and discuss: pauses the walk and leaves a note with the player for a listening coding session. Unlike ✋ Discuss in the panel, it starts no agent and changes nothing.",
                     true, "{\"note\":{\"type\":\"string\",\"maxLength\":2000}}", Set.of(), (p, a) ->
                     checked(p.mcpDiscuss(a.has("note") ? a.str("note", 2000, true) : ""))),
             tool("codewalk_click_part", "Codewalk: a click on a box of the current diagram: opens the code linked to that part (opening=false and the reason in result when nothing opens).",

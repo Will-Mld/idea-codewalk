@@ -16,6 +16,7 @@ import dev.arahet.idea.core.PathResolver;
 import dev.arahet.idea.core.PlayerClient;
 import dev.arahet.idea.core.PlayerEvent;
 import dev.arahet.idea.core.WalkCatalog;
+import dev.arahet.idea.core.WalkChanger;
 import dev.arahet.idea.core.WalkIndex;
 
 import javax.swing.BorderFactory;
@@ -26,6 +27,8 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JEditorPane;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -69,7 +72,10 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private String currentDiagramUrl;
     private static final String KEY_PORT = "arahet.codewalk.port", KEY_FOLLOW = "arahet.codewalk.follow",
             KEY_DIAGRAM = "arahet.codewalk.diagram", KEY_CONNECTED = "arahet.codewalk.connectedBefore",
-            KEY_WALK = "arahet.codewalk.walk", KEY_MODE = "arahet.codewalk.mode";   // mode: attach | start
+            KEY_WALK = "arahet.codewalk.walk", KEY_MODE = "arahet.codewalk.mode",   // mode: attach | start
+            KEY_SOUND = "arahet.codewalk.sound",                                    // voice on or off, for all projects
+            KEY_SCRIPT_FOLDED = "arahet.codewalk.scriptFolded",                     // the script (caption) folded, for all projects
+            KEY_CONTENTS_FOLDED = "arahet.codewalk.contentsFolded", KEY_CHAPTERS_ONLY = "arahet.codewalk.chaptersOnly";   // the part below, and its tree
     private static final String DEFAULT_PORT = "60862";
     private static final String[] SPEEDS = {"0.75", "1", "1.25", "1.5", "2"};
     private static final String[] VOICES = {"en-US-AndrewNeural", "en-US-AvaNeural", "en-GB-RyanNeural"};   // replaced by outline.voices
@@ -87,6 +93,10 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private final JLabel chapter = new JLabel(" ");
     private final JLabel position = new JLabel(" ");
     private final JTextArea caption = new JTextArea(5, 24);
+    private final javax.swing.JScrollPane captionPane = new JBScrollPane(caption);
+    private final javax.swing.JToggleButton scriptToggle = new javax.swing.JToggleButton(), contentsToggle = new javax.swing.JToggleButton();
+    private final JCheckBox chaptersOnly = new JCheckBox("Chapters only");
+    private JPanel contentsRow;
     private final JButton play = new JButton("▶");
     private final JButton cont = new JButton("Continue ▶");
     private final JButton go = new JButton("Go to phrase");
@@ -94,13 +104,18 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private final JCheckBox diagram = new JCheckBox("Diagram window", true);
     private final JComboBox<String> speed = new JComboBox<>(SPEEDS);
     private final JComboBox<String> voice = new JComboBox<>(VOICES);
+    private final JCheckBox sound = new JCheckBox("Voice", true);
+    private boolean soundReady = true;                                     // the player has recordings or may use Azure
     private final JTextField ask = new JTextField();
     private final JEditorPane qa = new JEditorPane("text/html", "");
     private final JPanel audioHolder = new JPanel(new BorderLayout());
     private final javax.swing.tree.DefaultMutableTreeNode tocRoot = new javax.swing.tree.DefaultMutableTreeNode("Contents");
     private final javax.swing.JTree toc = new javax.swing.JTree(tocRoot);
     private final Map<String, javax.swing.tree.TreePath> tocPaths = new HashMap<>();
+    private Object openChapter;                                            // "Chapters only": the tree node of the chapter that is open
     private final JPanel center = new JPanel(new java.awt.CardLayout());   // the welcome card, or Contents / Q&A
+    private static final int TAB_CONTENTS = 0, TAB_QA = 1;
+    private final com.intellij.ui.components.JBTabbedPane tabs = new com.intellij.ui.components.JBTabbedPane();
     private WelcomeCard welcome;
     private boolean welcomeShown;
     private int failures;                                          // consecutive connection failures (auto-attach gives up)
@@ -118,11 +133,26 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private String discussNote, beforeDiscuss;           // E1: the Discuss note, and what it replaced
     private boolean discussSeen;                         // the player has been in "discussing" since the note
     private long discussSeq;                             // which Discuss request the note belongs to (review R2-02 #2)
+    // ✋ Discuss with a request: one change at a time. It shows in the Q&A tab as an entry of its own ("change-<n>").
+    private int changeSeq;
+    private String changing;                             // the entry whose change is being made, else null
+    private java.util.concurrent.Future<?> changeTask;
+    private Path pendingReload;                          // a new version that waits for the walk to pause
+    private int pendingVersion;
+    private boolean reloading;
+    private String changeStatus;                         // what the status line says about it, until the walk goes on
     private boolean welcomeByUser;                       // F4: the card was opened with ?, not shown by itself
     private WalkIndex walk;
     private dev.arahet.idea.core.NativePlayer.Running running;     // the player this panel started (null if attached)
-    private final Map<String, String> qaNote = new HashMap<>();     // qid -> "answering…" / "failed: …"
-    private final Map<String, Long> answeringSince = new HashMap<>(); // qid -> start (nanoTime), for the seconds counter
+    // A question can have two answers on their way at once, so notes and clocks are kept per job: "<qid>:q" (quick answer)
+    // and "<qid>:d" (Go deeper). With one note per question, a quick answer that arrived took away "Go deeper … is answering".
+    private final Map<String, String> qaNote = new HashMap<>();     // job -> "answering…" / "failed: …"
+    private final Map<String, Long> answeringSince = new HashMap<>(); // job -> start (nanoTime), for the seconds counter
+    private final java.util.Set<String> changeAsked = new java.util.HashSet<>();  // qids that turned out to be a request for a change, passed on
+    private final java.util.Set<String> deeperDone = new java.util.HashSet<>();   // qids Go deeper has answered: a later quick answer is dropped
+    /** Source of a question sent straight to Go deeper (plus this panel's nonce: only the panel that asked runs it). */
+    private static final String DEEPER_SOURCE = "idea-plugin:deeper:";
+    private static final String NO_DEEPER = "No Go deeper session set (⚙ settings › Go deeper session)";
     /** Shows the seconds while an answer is on its way. */
     private final Timer answerClock = new Timer(1000, e -> { if (answeringSince.isEmpty()) ((Timer) e.getSource()).stop(); else renderQa(true); });
     private final java.util.Set<String> answering = new java.util.HashSet<>();
@@ -160,8 +190,26 @@ final class CodewalkPanel extends JPanel implements Disposable {
         walkRow.add(walks, BorderLayout.CENTER);
         JButton newWalk = small("＋", "New walk: let Codex or Claude write a walk for this project from a prompt…", () ->
                 GenerateWalk.open(project, root, engineDir(), file -> { if (file != null && !disposed) { props.setValue(KEY_WALK, file.toString()); loadCatalog(); } }));
-        walkRow.add(row(newWalk, refresh, startStop), BorderLayout.EAST);
+        JButton share = small("⇅", "Export this walk to a file for someone else, or import one…", null);
+        share.addActionListener(e -> shareMenu().show(share, 0, share.getHeight()));
+        walkRow.add(row(newWalk, refresh, share, startStop), BorderLayout.EAST);
         walks.setPrototypeDisplayValue(null);
+        walks.setRenderer(new javax.swing.DefaultListCellRenderer() {       // a row is cut to fit: the tooltip has the whole name and its version
+            @Override public Component getListCellRendererComponent(javax.swing.JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                JComponent c = (JComponent) super.getListCellRendererComponent(list, value, index, selected, focus);
+                c.setToolTipText(value instanceof WalkCatalog.Entry e ? e.tooltip() : null);
+                return c;
+            }
+        });
+        walks.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
+                if (walks.getUI().getAccessibleChild(walks, 0) instanceof javax.swing.plaf.basic.ComboPopup popup)
+                    javax.swing.ToolTipManager.sharedInstance().registerComponent(popup.getList());   // so that the rows' tooltips show
+            }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {}
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {}
+        });
+        walks.addItemListener(e -> walkTooltip());
         walks.setMinimumSize(new Dimension(80, walks.getPreferredSize().height));
         // Attach is not needed in the panel; it stays as a title action for players started elsewhere
 
@@ -170,6 +218,19 @@ final class CodewalkPanel extends JPanel implements Disposable {
         caption.setLineWrap(true); caption.setWrapStyleWord(true); caption.setEditable(false);
         caption.setFont(caption.getFont().deriveFont(caption.getFont().getSize2D() + 3f));
         caption.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        caption.setName("script-text");
+        foldHeader(scriptToggle, "script-toggle", "Script", "Folds or unfolds the text of the phrase that is being spoken");
+        foldHeader(contentsToggle, "contents-toggle", "Contents", "Folds or unfolds the contents and the questions and answers");
+        contentsToggle.addActionListener(e -> setContentsFolded(contentsToggle.isSelected(), true));
+        chaptersOnly.setName("chapters-only");
+        chaptersOnly.setToolTipText("Fold the contents to the chapter titles. Only the chapter that is playing stays open");
+        chaptersOnly.setSelected(PropertiesComponent.getInstance().getBoolean(KEY_CHAPTERS_ONLY, false));
+        chaptersOnly.addActionListener(e -> {
+            PropertiesComponent.getInstance().setValue(KEY_CHAPTERS_ONLY, chaptersOnly.isSelected(), false);
+            foldTree();
+        });
+        scriptToggle.addActionListener(e -> setScriptFolded(scriptToggle.isSelected()));
+        setScriptFolded(PropertiesComponent.getInstance().getBoolean(KEY_SCRIPT_FOLDED, false), false);
 
         // controls
         play.addActionListener(e -> send(isPlaying() ? "pause" : "play", null));
@@ -178,12 +239,16 @@ final class CodewalkPanel extends JPanel implements Disposable {
         compact(play); compact(cont);
         JPanel nav1 = wrapRow(button("⏮", "prev-chapter", "Previous chapter"), button("◀◀", "prev-item", "Previous topic"), button("◀", "prev", "Previous phrase"), play,
                 button("▶", "next", "Next phrase"), button("▶▶", "next-item", "Next topic"), button("⏭", "next-chapter", "Next chapter"), cont);
-        JButton discuss = small("✋ Discuss", "Stop & discuss", null);
+        JButton discuss = small("✋ Discuss", "Stop and say what should change in this walk: an agent writes a new version, and you go on from here (D)", null);
         discuss.addActionListener(e -> stopAndDiscuss());
         speed.setSelectedItem("1");
         speed.addActionListener(e -> { if (!updatingCombos) { JsonObject a = new JsonObject(); a.addProperty("value", Double.parseDouble((String) speed.getSelectedItem())); send("speed", a); } });
         voice.addActionListener(e -> { if (!updatingCombos) { JsonObject a = new JsonObject(); a.addProperty("value", (String) voice.getSelectedItem()); send("voice", a); } });
-        JPanel nav3 = wrapRow(discuss, new JLabel("Speed"), speed, new JLabel("Voice"), voice);
+        sound.setToolTipText("Voice on or off (M). Off: the text shows and moves on by itself, and no text goes to Azure Speech");
+        sound.setSelected(PropertiesComponent.getInstance().getBoolean(KEY_SOUND, true));
+        voice.setEnabled(sound.isSelected());
+        sound.addActionListener(e -> soundToggled());
+        JPanel nav3 = wrapRow(discuss, new JLabel("Speed"), speed, sound, voice);
         for (JComponent c : new JComponent[]{speed, voice}) c.setFont(c.getFont().deriveFont(c.getFont().getSize2D() - 1f));
 
         // toggles
@@ -203,38 +268,37 @@ final class CodewalkPanel extends JPanel implements Disposable {
 
         // ask
         JButton askButton = new JButton("Ask");
-        askButton.addActionListener(e -> sendQuestion());
-        ask.addActionListener(e -> sendQuestion());
+        askButton.setToolTipText("A quick answer (Enter). If you ask for a change to the walk, an agent makes it");
+        askButton.addActionListener(e -> sendQuestion(false));
+        ask.addActionListener(e -> sendQuestion(false));
+        JButton deeperButton = new JButton("Go deeper");
+        deeperButton.setToolTipText("Send the question straight to your Go deeper session, without a quick answer first. A copy of that session answers here; nothing shows in the session itself");
+        deeperButton.addActionListener(e -> sendQuestion(true));
         JButton stopAnswer = new JButton("Stop answer");
         stopAnswer.addActionListener(e -> send("stop-answer", null));
         JPanel askRow = new JPanel(new BorderLayout(4, 0));
         askRow.add(new JLabel("Ask"), BorderLayout.WEST); askRow.add(ask, BorderLayout.CENTER);
-        askRow.add(row(askButton, stopAnswer), BorderLayout.EAST);
+        askRow.add(wrapRow(askButton, deeperButton, stopAnswer), BorderLayout.SOUTH);   // own line: the field keeps its width in a narrow panel
         qa.setEditable(false);
         qa.addHyperlinkListener(e -> {
             if (e.getEventType() != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED || e.getDescription() == null) return;
+            if (e.getDescription().startsWith("change:")) { JsonObject q = questions.get(e.getDescription().substring(7)); if (q != null) changeFrom(q); return; }
+            if (e.getDescription().startsWith("cancel:")) { cancelChange(e.getDescription().substring(7)); return; }
             if (e.getDescription().startsWith("deeper:")) { JsonObject q = questions.get(e.getDescription().substring(7)); if (q != null) answer(q, true); }
         });
 
         JPanel top = new JPanel();
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
         for (JComponent c : new JComponent[]{walkRow, row(status), row(chapter, position)}) top.add(left(c));
-        top.add(left(new JBScrollPane(caption)));
-        for (JComponent c : new JComponent[]{nav1, nav3, toggles, askRow}) top.add(left(c));
+        top.add(left(row(scriptToggle)));
+        top.add(left(captionPane));
+        contentsRow = row(contentsToggle, chaptersOnly);
+        for (JComponent c : new JComponent[]{nav1, nav3, toggles, askRow, contentsRow}) top.add(left(c));
         add(top, BorderLayout.NORTH);
         // D in the panel = Stop & discuss (the Codewalk page's shortcut). Not while typing in a text field, and not in the
         // walk list or the contents tree, where typing finds an entry: disabled there, so they get the key.
-        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_D, 0), "codewalk-discuss");
-        getActionMap().put("codewalk-discuss", new AbstractAction() {
-            @Override public boolean isEnabled() {
-                Component f = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-                return !(f instanceof javax.swing.text.JTextComponent t && t.isEditable()) && !(f instanceof javax.swing.JTree)
-                        && !(f instanceof javax.swing.JComboBox<?>) && !(f instanceof javax.swing.JList<?>);
-            }
-            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (isEnabled()) stopAndDiscuss();
-            }
-        });
+        shortcut(java.awt.event.KeyEvent.VK_D, "codewalk-discuss", this::stopAndDiscuss);
+        shortcut(java.awt.event.KeyEvent.VK_M, "codewalk-sound", sound::doClick);
         project.putUserData(KEY, this);
         toc.setRootVisible(false);
         toc.setShowsRootHandles(true);
@@ -247,14 +311,14 @@ final class CodewalkPanel extends JPanel implements Disposable {
         toc.addKeyListener(new java.awt.event.KeyAdapter() {
             @Override public void keyPressed(java.awt.event.KeyEvent e) { if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ENTER && toc.getSelectionPath() != null) jumpTo(toc.getSelectionPath()); }
         });
-        com.intellij.ui.components.JBTabbedPane tabs = new com.intellij.ui.components.JBTabbedPane();
         tabs.addTab("Contents", new JBScrollPane(toc));
         tabs.addTab("Q&A", new JBScrollPane(qa));
         // a new user lands on the welcome card (setup, the setup wizard, the sample walk) until a walk plays
-        welcome = new WelcomeCard(project, this::hideWelcome);
+        welcome = new WelcomeCard(project, this::hideWelcome, this::importWalk);
         center.add(new JBScrollPane(welcome), "welcome");
         center.add(tabs, "tabs");
         add(center, BorderLayout.CENTER);
+        setContentsFolded(contentsFoldedByUser(), false);
         showCenter(!com.intellij.ide.util.PropertiesComponent.getInstance().getBoolean(WelcomeCard.KEY_HIDDEN, false));
         audioHolder.setPreferredSize(new Dimension(1, 1));
         add(audioHolder, BorderLayout.SOUTH);
@@ -272,6 +336,130 @@ final class CodewalkPanel extends JPanel implements Disposable {
         if (props.getBoolean(KEY_CONNECTED, false) && "attach".equals(props.getValue(KEY_MODE)))
             ApplicationManager.getApplication().invokeLater(() -> { if (!disposed && client == null) { autoAttached = true; attach(); } }, project.getDisposed());
         else status.setText("Pick a walk and press Start");
+    }
+
+    /** A key of the Codewalk page, in the panel too. */
+    private void shortcut(int key, String name, Runnable run) {
+        getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(key, 0), name);
+        getActionMap().put(name, new AbstractAction() {
+            @Override public boolean isEnabled() {
+                Component f = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+                return !(f instanceof javax.swing.text.JTextComponent t && t.isEditable()) && !(f instanceof javax.swing.JTree)
+                        && !(f instanceof javax.swing.JComboBox<?>) && !(f instanceof javax.swing.JList<?>);
+            }
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) { if (isEnabled()) run.run(); }
+        });
+    }
+
+    // ---- the script (caption) and the contents: fold and unfold
+    private static void foldHeader(javax.swing.JToggleButton b, String name, String label, String description) {
+        b.setBorderPainted(false); b.setContentAreaFilled(false); b.setFocusPainted(true);
+        b.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        b.setMargin(new java.awt.Insets(0, 2, 0, 2));
+        b.setFont(b.getFont().deriveFont(Font.BOLD));
+        b.setName(name);
+        b.getAccessibleContext().setAccessibleName(label);
+        b.getAccessibleContext().setAccessibleDescription(description);
+    }
+
+    private static boolean contentsFoldedByUser() { return PropertiesComponent.getInstance().getBoolean(KEY_CONTENTS_FOLDED, false); }
+
+    /** {@code remember} false: only for now, as when an answer comes while the user keeps this part folded (see showTab). */
+    private void setContentsFolded(boolean folded, boolean remember) {
+        contentsToggle.setSelected(folded);
+        contentsToggle.setText((folded ? "▸ " : "▾ ") + "Contents");
+        contentsToggle.setToolTipText(folded ? "Unfold the contents and the Q&A" : "Fold the contents and the Q&A. The walk goes on");
+        if (remember) PropertiesComponent.getInstance().setValue(KEY_CONTENTS_FOLDED, folded, false);
+        layOutCenter();
+    }
+
+    /** The welcome card is never folded, and it has no header. */
+    private void layOutCenter() {
+        contentsRow.setVisible(!welcomeShown);
+        chaptersOnly.setVisible(!contentsToggle.isSelected());
+        center.setVisible(welcomeShown || !contentsToggle.isSelected());
+        revalidate(); repaint();
+    }
+
+    /** Q&A has news: it opens even if this part is folded. Contents, when the walk goes on: folded again if the user keeps it so. */
+    private void showTab(int tab) {
+        tabs.setSelectedIndex(tab);
+        boolean folded = tab == TAB_CONTENTS && contentsFoldedByUser();
+        if (folded != contentsToggle.isSelected()) setContentsFolded(folded, false);
+    }
+
+    /** All chapters open, or with "Chapters only" just the one with the current phrase. */
+    private void foldTree() {
+        javax.swing.tree.TreePath now = tocPaths.get(currentPhraseId);
+        openChapter = now == null ? null : now.getPathComponent(1);
+        for (int i = 0; i < tocRoot.getChildCount(); i++) {
+            javax.swing.tree.TreePath chapterPath = new javax.swing.tree.TreePath(((javax.swing.tree.DefaultMutableTreeNode) tocRoot.getChildAt(i)).getPath());
+            if (chaptersOnly.isSelected() && tocRoot.getChildAt(i) != openChapter) toc.collapsePath(chapterPath); else toc.expandPath(chapterPath);
+        }
+        if (now != null) { toc.setSelectionPath(now); toc.scrollPathToVisible(now); }
+    }
+
+    private void setScriptFolded(boolean folded) { setScriptFolded(folded, true); }
+
+    private void setScriptFolded(boolean folded, boolean remember) {
+        scriptToggle.setSelected(folded);
+        scriptToggle.setText((folded ? "▸ " : "▾ ") + "Script");
+        scriptToggle.setToolTipText(folded ? "Unfold the script: the text of the phrase that is being spoken" : "Fold the script: the contents below get the space. The walk goes on");
+        captionPane.setVisible(!folded);                                  // only the view: the caption keeps its text and the player is not told
+        if (remember) PropertiesComponent.getInstance().setValue(KEY_SCRIPT_FOLDED, folded, false);
+        revalidate(); repaint();
+    }
+
+    /** For the tests and the MCP status: whether the script is folded now. */
+    boolean scriptFolded() { return scriptToggle.isSelected(); }
+
+    // ---- voice on/off, walks as files
+    private void soundToggled() {
+        voice.setEnabled(sound.isSelected());
+        PropertiesComponent.getInstance().setValue(KEY_SOUND, sound.isSelected(), true);      // also for the next walk
+        if (client == null) return;
+        JsonObject a = new JsonObject(); a.addProperty("value", sound.isSelected() ? "on" : "off");
+        send("sound", a);
+        if (sound.isSelected() && !soundReady) status.setText("There is nothing to speak with: this walk has no recordings, and no Azure key is set and allowed (⚙ › Voice)");
+    }
+
+    private JPopupMenu shareMenu() {
+        JPopupMenu m = new JPopupMenu();
+        JMenuItem out = new JMenuItem("Export This Walk…"), in = new JMenuItem("Import a Walk…");
+        WalkCatalog.Entry e = (WalkCatalog.Entry) walks.getSelectedItem();
+        out.setEnabled(e != null && e.playable());
+        out.addActionListener(x -> exportWalk());
+        in.addActionListener(x -> importWalk());
+        m.add(out); m.add(in);
+        return m;
+    }
+
+    void exportWalk() {
+        WalkCatalog.Entry e = (WalkCatalog.Entry) walks.getSelectedItem();
+        if (e == null || !e.playable()) { status.setText("Pick a walk of this project to export"); return; }
+        String own = dev.arahet.idea.core.WalkShare.recorded(e.file()) ? null : (String) voice.getSelectedItem();      // null: the voice it came with
+        ShareWalk.export(project, e, own, engineDir(), stateDir());
+    }
+
+    void importWalk() {
+        ShareWalk.importWalk(project, root, engineDir(), stateDir(), this::detachPlayerIn, r -> {
+            if (disposed) return;
+            props.setValue(KEY_WALK, r.walk().toString());
+            if (welcomeShown) hideWelcome();
+            loadCatalog();                                                // selects it
+            status.setText((r.already() ? "This walk is here already (" + r.folder() + ")" : "Imported \"" + r.title() + "\"" + (r.replacedTo() != null ? ". The old one is in " + r.replacedTo() : "")) + (running == null && client == null ? ": press Start" : ": press Stop, then Start to play it"));
+        });
+    }
+
+    /** A walk is about to be replaced: if this panel's player has it open, it is detached now (EDT); the returned step stops it (off the EDT). */
+    private Runnable detachPlayerIn(Path folder) {
+        dev.arahet.idea.core.NativePlayer.Running r = running;
+        if (r == null || walkFile == null || !walkFile.toAbsolutePath().normalize().startsWith(folder.toAbsolutePath().normalize())) return null;
+        running = null;
+        disconnect();
+        startStop.setText("Start");
+        status.setText("The player is stopped, because the walk in it is being replaced");
+        return () -> dev.arahet.idea.core.NativePlayer.stop(r);
     }
 
     // ---- layout helpers
@@ -313,9 +501,15 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 walks.removeAllItems();
                 String saved = props.getValue(KEY_WALK);
                 for (WalkCatalog.Entry e : list) { walks.addItem(e); if (e.file().toString().equals(saved)) walks.setSelectedItem(e); }
+                walkTooltip();
                 if (list.isEmpty()) status.setText("No walks here yet: ＋ writes one; ? shows setup and the sample walk.");
             }, project.getDisposed());
         });
+    }
+
+    /** The closed walk list shows the selected walk cut to fit; its tooltip has the whole name and version. */
+    private void walkTooltip() {
+        walks.setToolTipText(walks.getSelectedItem() instanceof WalkCatalog.Entry e ? e.tooltip() : "The walks of this project");
     }
 
     private void diagramToggled() {
@@ -378,7 +572,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
             try {
                 if (engine == null) throw new java.io.IOException("the bundled engine was not found");
                 r = dev.arahet.idea.core.NativePlayer.start(new dev.arahet.idea.core.NativePlayer.Config(python, engine, e.file(), e.walkRoot(), stateDir(),
-                        d.portFrom, d.portTo, key, region), Duration.ofSeconds(40));
+                        d.portFrom, d.portTo, key, region, PropertiesComponent.getInstance().getBoolean(KEY_SOUND, true)), Duration.ofSeconds(40));
             } catch (java.io.IOException | RuntimeException ex) { error = ex.getMessage(); }   // always reaches the callback (starting = false)
             dev.arahet.idea.core.NativePlayer.Running started = r;
             String failure = error;
@@ -392,7 +586,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 startStop.setText("Stop");
                 portField.setText(String.valueOf(started.port));
                 walkFile = e.file();                               // M03: this file, not another walk with the same id
-                connect(started.port, "Started " + e.title() + " (" + (key != null ? "Azure voice" : "captions only: no Azure key, set one in ⚙") + ")");
+                connect(started.port, "Started " + e.title() + " (" + (!sound.isSelected() ? "voice off" : dev.arahet.idea.core.WalkShare.recorded(e.file()) ? "recorded voice"
+                        : key != null ? "Azure voice" : "captions only: no Azure key, set one in ⚙") + ")");
                 preloadWalk(e.file());                             // after connect: it belongs to the new connection
             }, com.intellij.openapi.application.ModalityState.defaultModalityState());
         } catch (RuntimeException ex) {                                   // re-review r2: a failure before launch also ends the start
@@ -533,16 +728,19 @@ final class CodewalkPanel extends JPanel implements Disposable {
         client = null;
         follower.reset();
         go.setVisible(false);
+        sound.setSelected(PropertiesComponent.getInstance().getBoolean(KEY_SOUND, true));      // an attached player had its own
+        voice.setEnabled(sound.isSelected());
         playerStatus = null; currentPhraseId = null; lastFollowedId = null; walkLoading = null; walkMissing = null; lastDiagramKey = null;
         followAfterLoad = null; followNote = null; beforeFollowNote = null;
         discussNote = null; beforeDiscuss = null; discussSeen = false; discussSeq++;
+        changing = null; changeTask = null; pendingReload = null; reloading = false; changeStatus = null;   // the task is ended below
         walk = null;                                       // M03: the next player may play another file with the same id
         play.setText("▶");
         diagramWindow.setPlaying(false);
         cont.setVisible(false);
         questions.clear();
         tasks.forEach(f -> f.cancel(true));                // review: running answer CLIs end with the connection
-        tasks.clear(); answering.clear(); attempted.clear(); qaNote.clear(); answeringSince.clear();
+        tasks.clear(); answering.clear(); attempted.clear(); qaNote.clear(); answeringSince.clear(); deeperDone.clear(); changeAsked.clear();
         svgCache.clear();                                  // review: a new player may serve other drawings under the same ids
         renderQa();
         if (audio != null) audio.loadHTML("<html><body></body></html>");
@@ -560,9 +758,19 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private void handle(PlayerEvent ev) {
         if (project.isDisposed()) return;
         if ("hello".equals(ev.type)) applyOutline(dev.arahet.idea.core.Outline.fromHello(ev.raw));
+        else if ("reloaded".equals(ev.type)) reloaded(ev);
         syncCombos(ev);
         if (ev.status != null) {
+            // The walk goes on (Play, Continue, a jump): back to Contents. Asking pauses the walk, and after an answer it stays
+            // paused, so the Q&A tab that a question opened (trackQuestions) is never taken away while it is being read.
+            if ("playing".equals(ev.status) && !"playing".equals(playerStatus)) showTab(TAB_CONTENTS);
             playerStatus = ev.status;
+            if (changeStatus != null && "playing".equals(ev.status) && pendingReload == null) {      // "press Continue" is done
+                if (changeStatus.equals(status.getText())) status.setText(" ");
+                else if (changeStatus.equals(beforeFollowNote)) beforeFollowNote = null;      // a follow note hid it: it must not come back
+                changeStatus = null;
+            }
+            loadPending();
             if (welcomeShown && "playing".equals(ev.status)) hideWelcome();   // a walk has played: the card has done its job
             play.setText(isPlaying() ? "⏸" : "▶");
             play.setToolTipText(isPlaying() ? "Pause" : "Play");
@@ -600,7 +808,10 @@ final class CodewalkPanel extends JPanel implements Disposable {
         lastFollowedId = p.id;
         if (p.text != null) { caption.setText(p.text); caption.setCaretPosition(0); }
         javax.swing.tree.TreePath tp = tocPaths.get(p.id);
-        if (tp != null) { toc.setSelectionPath(tp); toc.scrollPathToVisible(tp); }
+        if (tp != null) {
+            if (chaptersOnly.isSelected() && tp.getPathComponent(1) != openChapter) { currentPhraseId = p.id; foldTree(); }   // the next chapter: the last one folds
+            toc.setSelectionPath(tp); toc.scrollPathToVisible(tp);
+        }
         if (follow.isSelected()) followInEditor(p);
         showDiagram(p);
     }
@@ -767,6 +978,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
 
     private void setFollowNote(String note) {
         if (note != null) {
+            // "Version 3 is loaded: press Continue" matters more than "no code" for the place the walk already stands at
+            if (changeStatus != null && changeStatus.equals(status.getText()) && !isPlaying()) return;
             if (followNote == null || !followNote.equals(status.getText())) beforeFollowNote = status.getText();
             followNote = note;
             status.setText(note);
@@ -862,12 +1075,14 @@ final class CodewalkPanel extends JPanel implements Disposable {
             tocRoot.add(cn);
         }
         model.reload();
-        for (int i = 0; i < toc.getRowCount(); i++) toc.expandRow(i);         // chapters open; topics collapsed below
+        for (int i = 0; i < toc.getRowCount(); i++) toc.expandRow(i);
         java.util.Enumeration<javax.swing.tree.TreeNode> all = tocRoot.depthFirstEnumeration();
         while (all.hasMoreElements()) {
             javax.swing.tree.DefaultMutableTreeNode n = (javax.swing.tree.DefaultMutableTreeNode) all.nextElement();
             if (n.isLeaf() && n.getUserObject() instanceof TocNode t && t.phraseId() != null) tocPaths.put(t.phraseId(), new javax.swing.tree.TreePath(n.getPath()));
         }
+        openChapter = null;
+        if (chaptersOnly.isSelected()) foldTree();
         if (!o.voices.isEmpty()) {
             updatingCombos = true;
             Object sel = voice.getSelectedItem();
@@ -887,6 +1102,12 @@ final class CodewalkPanel extends JPanel implements Disposable {
 
     /** Shows the player's current voice and speed without sending them back. */
     private void syncCombos(PlayerEvent ev) {
+        JsonObject state = ev.raw != null && ev.raw.has("state") && ev.raw.get("state").isJsonObject() ? ev.raw.getAsJsonObject("state") : null;
+        if (state != null && state.has("sound") && state.get("sound").isJsonPrimitive()) {     // also switched on the player's page
+            sound.setSelected(state.get("sound").getAsBoolean());
+            voice.setEnabled(sound.isSelected());
+            soundReady = !state.has("soundReady") || state.get("soundReady").getAsBoolean();
+        }
         updatingCombos = true;
         try {
             if (ev.voice != null && !ev.voice.equals(voice.getSelectedItem())) {
@@ -903,11 +1124,17 @@ final class CodewalkPanel extends JPanel implements Disposable {
     }
 
     // ---- questions and answers
-    private void sendQuestion() {
+    /** {@code deeper}: straight to the Go deeper session, without a quick answer. */
+    private void sendQuestion(boolean deeper) {
         String text = ask.getText().trim();
         if (text.isEmpty()) return;
+        if (deeper) {                                                     // say it before asking, and keep the typed text
+            CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
+            if (pd.t2Provider == null || "none".equals(pd.t2Provider) || pd.t2Session.isBlank()) { status.setText(NO_DEEPER); return; }
+        }
         JsonObject a = new JsonObject(); a.addProperty("text", text);
-        send("ask", a);
+        send("ask", a, deeper ? DEEPER_SOURCE + mcpNonce : null);
+        if (NO_DEEPER.equals(status.getText())) status.setText(" ");        // said for an earlier question
         ask.setText("");
     }
 
@@ -921,13 +1148,24 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 put(q); changed = true;
                 if (!q.has("answer") || q.get("answer").isJsonNull()) newest = q;
             }
-            if (newest != null) answer(newest, false, true);  // only the newest unanswered one, no dialog flood
+            if (newest != null) firstAnswer(newest, true);    // only the newest unanswered one, no dialog flood
         } else if (List.of("question", "question-update", "answer").contains(ev.type) && ev.raw.has("question") && ev.raw.get("question").isJsonObject()) {
             JsonObject q = ev.raw.getAsJsonObject("question");
             put(q); changed = true;
-            if ("question".equals(ev.type)) answer(q, false);          // quick answer by the configured CLI
+            if ("question".equals(ev.type)) {
+                if (welcomeShown) hideWelcome();                        // the card would cover the answer
+                showTab(TAB_QA);
+                firstAnswer(q, false);
+            }
         }
         if (changed) renderQa();
+    }
+
+    /** A new question's first answer: a quick one by the configured CLI, or Go deeper when it was asked with that button. */
+    private void firstAnswer(JsonObject q, boolean automatic) {
+        String source = text(q, "source");
+        if (!source.startsWith(DEEPER_SOURCE)) answer(q, false, automatic);
+        else if (source.equals(DEEPER_SOURCE + mcpNonce) && attempted.add(text(q, "id"))) answer(q, true, automatic);   // once per connection
     }
 
     /** Answers a question with the configured CLI: quick (fresh, read-only) or deeper (resumes the project's Go deeper session). */
@@ -938,12 +1176,13 @@ final class CodewalkPanel extends JPanel implements Disposable {
         String qid = text(q, "id"), question = text(q, "text");
         if (qid.isEmpty() || question.isEmpty()) return;
         if (!deeper && !attempted.add(qid)) return;                       // one quick try per question and connection
-        if (!answering.add(qid + (deeper ? ":d" : ":q"))) return;
+        String job = qid + (deeper ? ":d" : ":q");
+        if (!answering.add(job)) return;
         CodewalkSettings.Data d = CodewalkSettings.get().getState();
         CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
         String provider = deeper ? pd.t2Provider : d.quickProvider;
         String fail = null;
-        if (provider == null || "none".equals(provider)) fail = deeper ? "No Go deeper session set (⚙ settings › Go deeper session)" : null;
+        if (provider == null || "none".equals(provider)) fail = deeper ? NO_DEEPER : null;
         else if (deeper && pd.t2Session.isBlank()) fail = "No Go deeper session id set (⚙ settings › Go deeper session)";
         dev.arahet.idea.core.AnswerCli.Kind kind = "codex".equals(provider) ? dev.arahet.idea.core.AnswerCli.Kind.CODEX : dev.arahet.idea.core.AnswerCli.Kind.CLAUDE;
         String consentKey = Consent.answerKey(deeper, provider);
@@ -957,9 +1196,9 @@ final class CodewalkPanel extends JPanel implements Disposable {
             }
         }
         if (fail != null || provider == null || "none".equals(provider)) {
-            answering.remove(qid + (deeper ? ":d" : ":q"));
+            answering.remove(job);
             if (!deeper && fail != null) attempted.remove(qid);              // a later ask may try again
-            if (fail != null) { qaNote.put(qid, fail); renderQa(); }
+            if (fail != null) { qaNote.put(job, fail); renderQa(); }
             return;
         }
         String model = deeper ? pd.t2Model : (kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX ? d.codexModel : d.claudeModel);
@@ -969,8 +1208,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
         JsonObject ctx = q.has("context") && q.get("context").isJsonObject() ? q.getAsJsonObject("context") : new JsonObject();
         String phraseText = text(ctx, "phraseText");
         JsonObject code = ctx.has("code") && ctx.get("code").isJsonObject() ? ctx.getAsJsonObject("code") : null;
-        qaNote.put(qid, label + " is answering…");
-        answeringSince.put(qid, System.nanoTime());
+        qaNote.put(job, label + " is answering…");
+        answeringSince.put(job, System.nanoTime());
         if (!answerClock.isRunning()) answerClock.start();
         renderQa();
         long generation = connectionGeneration;
@@ -983,8 +1222,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 String exe = !configuredExe.isBlank() ? configuredExe            // detection: file checks, off the EDT (#5)
                         : kind == dev.arahet.idea.core.AnswerCli.Kind.CODEX ? CodewalkSettings.detectCodex() : CodewalkSettings.detectClaude();
                 if (exe.isBlank()) {
-                    postForConnection(generation, () -> { answering.remove(qid + (deeper ? ":d" : ":q")); answeringSince.remove(qid); if (!deeper) attempted.remove(qid);
-                        qaNote.put(qid, provider + " CLI not found (⚙ settings)"); renderQa(); });
+                    postForConnection(generation, () -> { answering.remove(job); answeringSince.remove(job); if (!deeper) attempted.remove(qid);
+                        qaNote.put(job, provider + " CLI not found (⚙ settings)"); renderQa(); });
                     return;
                 }
                 String ref = null, excerpt = null;
@@ -1037,24 +1276,34 @@ final class CodewalkPanel extends JPanel implements Disposable {
                 dev.arahet.idea.core.AnswerCli.Result r = r0;
                 String how = primedThread != null && first.ok() ? " (primed)" : "";
                 postForConnection(generation, () -> {
-                    answering.remove(qid + (deeper ? ":d" : ":q"));
-                    answeringSince.remove(qid);
+                    answering.remove(job);
+                    answeringSince.remove(job);
+                    if (!deeper && deeperDone.contains(qid) || changeAsked.contains(qid)) { qaNote.remove(job); renderQa(); return; }   // the deeper answer came first: keep it
                     if (!r.ok()) {
                         String err = r.error() == null ? "" : r.error();
                         if (deeper && kind == dev.arahet.idea.core.AnswerCli.Kind.CLAUDE && wsl == null && err.contains("No conversation found"))
                             err += SystemInfo.isWindows ? ". If this session was made by Claude in WSL, enter its distro in ⚙ › Go deeper session › WSL distro (e.g. Ubuntu-24.04)" : "";
-                        qaNote.put(qid, label + " failed: " + err); renderQa(); return;
+                        qaNote.put(job, label + " failed: " + err); renderQa(); return;
                     }
-                    qaNote.remove(qid);
+                    qaNote.remove(job);
+                    if (deeper) deeperDone.add(qid);
+                    String notes = dev.arahet.idea.core.AnswerCli.changeNotes(r.text());      // not a question: something is to be made
+                    boolean pass = notes != null && !quiet && changing == null;
+                    if (pass) changeAsked.add(qid);
                     JsonObject a = new JsonObject();
                     a.addProperty("qid", qid);
-                    a.addProperty("text", r.text());
+                    a.addProperty("text", notes == null ? r.text() : pass && WalkCatalog.newer(walkFile) != null
+                            ? "You asked for a change, and there is a newer version of this walk. Say first which version to change."
+                            : pass ? "You asked for a change, so I passed it on. The Q&A tab shows how it goes."
+                            : quiet ? "This asks for a change. Press Discuss in the Codewalk panel, and an agent makes it."
+                            : "This asks for a change, but another one is being made now. Ask again when it is done.");
                     a.addProperty("by", label + how + (r.via().isEmpty() ? "" : " " + r.via()) + (wsl != null ? " in WSL (forked)" : "") + " · " + (r.ms() / 1000) + " s");
                     send("answer", a);
+                    if (pass && !requestChange(question, notes)) { changeAsked.remove(qid); renderQa(); }   // not made: the link offers it again
                 });
             } catch (RuntimeException e) {                                     // never leave the question at "answering…"
-                postForConnection(generation, () -> { answering.remove(qid + (deeper ? ":d" : ":q")); answeringSince.remove(qid);
-                    if (!deeper) attempted.remove(qid); qaNote.put(qid, "answer failed: " + e); renderQa(); });
+                postForConnection(generation, () -> { answering.remove(job); answeringSince.remove(job);
+                    if (!deeper) attempted.remove(qid); qaNote.put(job, "answer failed: " + e); renderQa(); });
             }
         }));
     }
@@ -1075,15 +1324,18 @@ final class CodewalkPanel extends JPanel implements Disposable {
             JsonObject q = list.get(i);
             html.append("<p><b>").append(esc(text(q, "text"))).append("</b><br>");
             JsonObject ans = q.has("answer") && q.get("answer").isJsonObject() ? q.getAsJsonObject("answer") : null;
-            String qid = text(q, "id"), note = qaNote.get(qid);
+            String qid = text(q, "id");
+            List<String> notes = notes(qid, true);
             if (ans != null) html.append(esc(text(ans, "text"))).append("<br><span style='color:gray'>").append(esc(text(ans, "by"))).append("</span>");
-            Long since = answeringSince.get(qid);
-            if (since != null && note != null) note = note + " " + ((System.nanoTime() - since) / 1_000_000_000L) + " s";
-            if (ans == null) html.append("<span style='color:gray'>").append(esc(note != null ? note : q.has("status") ? text(q, "status")
+            if (ans == null && notes.isEmpty()) html.append("<span style='color:gray'>").append(esc(q.has("status") ? text(q, "status")
                     : "none".equals(CodewalkSettings.get().getState().quickProvider) ? "No answerer set: choose Codex or Claude in ⚙ › Quick answers, or use Go deeper."
                     : "waiting for an answer…")).append("</span>");
-            if (ans != null && note != null) html.append("<br><span style='color:gray'>").append(esc(note)).append("</span>");
-            html.append("<br><a href='deeper:").append(esc(qid)).append("'>Go deeper</a>");
+            for (int n = 0; n < notes.size(); n++) html.append(ans == null && n == 0 ? "" : "<br>").append("<span style='color:gray'>").append(esc(notes.get(n))).append("</span>");
+            if (!q.has("change")) {
+                html.append("<br><a href='deeper:").append(esc(qid)).append("'>Go deeper</a>");
+                if (ans != null && !changeAsked.contains(qid)) html.append(" &nbsp; <a href='change:").append(esc(qid)).append("'>✋ Make this change</a>");
+            }
+            else if (qid.equals(changing)) html.append("<br><a href='cancel:").append(esc(qid)).append("'>Cancel</a>");
             html.append("</p>");
         }
         qa.setText(html.append("</body></html>").toString());
@@ -1091,31 +1343,250 @@ final class CodewalkPanel extends JPanel implements Disposable {
         if (at != null && qa.getParent() instanceof javax.swing.JViewport vp) javax.swing.SwingUtilities.invokeLater(() -> vp.setViewPosition(at));
     }
 
+    /** What is on its way for a question, or why it failed: the quick answer's note, then Go deeper's. */
+    private List<String> notes(String qid, boolean seconds) {
+        List<String> l = new java.util.ArrayList<>();
+        for (String job : List.of(qid + ":q", qid + ":d")) {
+            String note = qaNote.get(job);
+            Long since = answeringSince.get(job);
+            if (note != null) l.add(since == null || !seconds ? note : note + " " + ((System.nanoTime() - since) / 1_000_000_000L) + " s");
+        }
+        return l;
+    }
+
     private static String text(JsonObject o, String k) { return o.has(k) && o.get(k).isJsonPrimitive() ? o.get(k).getAsString() : ""; }
     private static String esc(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;").replace("\n", "<br>"); }
 
     /**
-     * Stop &amp; discuss (button, D in the panel, or the "Codewalk: Stop and Discuss" action). Playback pauses first, then the note is asked; the note goes to the walk's author as a discussion.
-     * Cancel leaves the walk paused.
+     * Stop &amp; discuss (button, D in the panel, or the "Codewalk: Stop and Discuss" action). Playback pauses first, then the
+     * request is asked. The player keeps it as a discussion; a coding session that listens gets it there, otherwise
+     * {@link #requestChange} has an agent make the change. Cancel leaves the walk paused.
      */
     void stopAndDiscuss() {
         if (client == null) { status.setText("Start a walk or attach to a player first"); return; }
         if (isPlaying()) send("pause", null);
-        String note = Messages.showInputDialog(project, "What should the walk's author change or explain? (optional)", "Stop & Discuss", null);
+        String note = Messages.showMultilineInputDialog(project, "What should change in this walk? An agent writes a new version, and you go on from this place.\n"
+                + "Leave it empty to only stop here.", "Stop & Discuss", null, null, null);
         if (note == null) { status.setText("Paused. Press ▶ to continue"); return; }
         JsonObject a = new JsonObject(); a.addProperty("note", note.strip());
-        sendDiscuss(a, note.isBlank() ? "Discussing: press Continue to go on" : "Note sent to the walk's author; press Continue to go on");
+        sendDiscuss(a, "Discussing: press Continue to go on", note.isBlank() ? null : () -> requestChange(note.strip(), null));
+    }
+
+    // ---- ✋ Discuss: making the change
+    static final String SWITCH = "Switch to version ", CHANGE_ANYWAY = "Change version ";
+
+    /**
+     * An older version is open and a newer one is in the folder: ask. True = go on with the change on the open version.
+     * Switch opens the newer version (at the same phrase: the player's reload maps it) and sends nothing; the note goes back into the Ask field.
+     */
+    private boolean openVersionIsChangeable(String note) {
+        WalkCatalog.Newer n = walkFile == null ? null : WalkCatalog.newer(walkFile);
+        if (n == null) return true;
+        int a = Messages.showDialog(project, n.message(), "Codewalk: Newer Version", new String[]{SWITCH + n.newest(), CHANGE_ANYWAY + n.open() + " anyway", "Cancel"}, 0, Messages.getQuestionIcon());
+        if (a == 1) return true;
+        ask.setText(note);                                                // the user's words stay, and nothing is sent
+        if (a == 0) {
+            pendingReload = n.file(); pendingVersion = n.newest();
+            status.setText("Switching to version " + n.newest() + ": look at it, then ask for the change again");
+            loadPending();
+        } else status.setText("Nothing was changed");
+        return false;
+    }
+
+    /** The link under an answered question: have what it asks for made, with the answer (often Go deeper's draft) as notes. */
+    private void changeFrom(JsonObject q) {
+        if (client == null) { status.setText("Start a walk or attach to a player first"); return; }
+        if (isPlaying()) send("pause", null);
+        if (requestChange(text(q, "text"), q.has("answer") && q.get("answer").isJsonObject() ? text(q.getAsJsonObject("answer"), "text") : null)) {
+            changeAsked.add(text(q, "id"));                               // the link goes: this change is being made
+            renderQa();
+        }
+    }
+
+    /**
+     * The request is with the player. Who makes the change: a listening coding session, else the agent set for New walk.
+     * {@code notes}: what Ask or Go deeper wrote about it, or null. False: it was not started (and nothing was sent).
+     */
+    private boolean requestChange(String note, String notes) {
+        if (client == null) return false;
+        if (changing != null) { status.setText("One change at a time: wait for the one in Q&A, or cancel it there"); return false; }
+        if (!openVersionIsChangeable(note)) return false;                 // asked before any agent is started: no tokens are spent
+        if (client == null || changing != null) return false;             // the player went, or another change began, while the question was open
+        String id = "change-" + (++changeSeq);
+        JsonObject q = new JsonObject();
+        q.addProperty("id", id); q.addProperty("text", "✋ " + note); q.addProperty("change", true);
+        put(q);
+        changing = id;
+        qaNote.put(id + ":q", "Looking for an agent…");
+        if (welcomeShown) hideWelcome();
+        showTab(TAB_QA);
+        renderQa();
+        PlayerClient c = client;
+        long generation = connectionGeneration;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            String state = c.getText("/api/state");
+            boolean listening = false;
+            try { listening = com.google.gson.JsonParser.parseString(state).getAsJsonObject().getAsJsonObject("state").get("sessionListening").getAsBoolean(); }
+            catch (RuntimeException ignored) {}
+            boolean session = listening;
+            postForConnection(generation, () -> {
+                if (!id.equals(changing)) return;                         // canceled meanwhile
+                String provider = CodewalkSettings.get().getState().genProvider;
+                if (session) endChange(id, "A coding session is listening to this walk and has your note: it makes the change.");
+                else if (walkFile == null) endChange(id, "Nothing was changed: this walk was not started from this panel, and no coding session is listening. The player keeps your note.");
+                else if (!Consent.change(project, provider)) endChange(id, "Nothing was changed: you didn't allow an agent to change walks. Press ✋ Discuss to be asked again.");
+                else makeChange(id, note, notes, provider);
+            });
+        });
+        return true;
+    }
+
+    /** Ends a change that didn't come to a new version; {@code why} stays in the Q&A tab. */
+    private void endChange(String id, String why) {
+        if (id.equals(changing)) { changing = null; changeTask = null; }
+        answeringSince.remove(id + ":q");
+        if (questions.containsKey(id)) qaNote.put(id + ":q", why);
+        renderQa();
+    }
+
+    private void cancelChange(String id) {
+        if (!id.equals(changing)) return;
+        if (changeTask != null) changeTask.cancel(true);                  // interrupts the agent; what was created is removed again
+        endChange(id, "Canceled: nothing was changed.");
+    }
+
+    private void makeChange(String id, String note, String notes, String provider) {
+        CodewalkSettings.Data d = CodewalkSettings.get().getState();
+        dev.arahet.idea.core.AnswerCli.Kind kind = "claude".equals(provider) ? dev.arahet.idea.core.AnswerCli.Kind.CLAUDE : dev.arahet.idea.core.AnswerCli.Kind.CODEX;
+        String configuredExe = kind == dev.arahet.idea.core.AnswerCli.Kind.CLAUDE ? d.claudeExe : d.codexExe, model = d.genModel, effort = d.genEffort, python0 = d.python;
+        Path file = walkFile;
+        WalkIndex w = walk;
+        String phraseId = currentPhraseId, chapterTitle = lastChapter, base = codeRoot();
+        PlayerEvent.Phrase at = w == null || phraseId == null ? null : w.phrase(phraseId);
+        long generation = connectionGeneration, t0 = System.nanoTime();
+        qaNote.put(id + ":q", provider + " is changing the walk…");
+        answeringSince.put(id + ":q", t0);
+        if (!answerClock.isRunning()) answerClock.start();
+        renderQa();
+        changeTask = ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            String failure, before = null, error = null;
+            try {
+                String exe = !configuredExe.isBlank() ? configuredExe : kind == dev.arahet.idea.core.AnswerCli.Kind.CLAUDE ? CodewalkSettings.detectClaude() : CodewalkSettings.detectCodex();
+                String python = python0.isBlank() ? CodewalkSettings.detectPython() : python0;
+                Path engine = engineDir();
+                String javaExe = CodewalkSettings.ideJava(), plantuml = CodewalkSettings.detectPlantUml();
+                WalkCatalog.Entry now = WalkCatalog.list(Path.of(root)).stream().filter(e -> e.file().equals(file)).findFirst().orElse(null);
+                failure = exe.isBlank() ? "no " + provider + " CLI was found (⚙ settings › Walk generation)" : python.isBlank() || engine == null ? "Python or the player's engine was not found (⚙ settings)"
+                        : now == null ? "the walk file is not in this project any more" : null;
+                WalkChanger.Spec spec = new WalkChanger.Spec(note, file, now == null ? 1 : now.version(), phraseId, at == null ? null : at.text, chapterTitle, base, javaExe != null && plantuml != null, notes);
+                String allowed = null;                                    // the new files the listener has said yes to
+                for (int attempt = 1; failure == null && attempt <= 2; attempt++) {
+                    dev.arahet.idea.core.AnswerCli.Result r = dev.arahet.idea.core.AnswerCli.run(new dev.arahet.idea.core.AnswerCli.Request(kind, exe, model, effort, Path.of(base),
+                            WalkChanger.prompt(spec, WalkChanger.takenDiagramIds(file), error, before), null, Duration.ofMinutes(15)));
+                    if (Thread.currentThread().isInterrupted()) return;   // canceled: already said so
+                    if (!r.ok()) { failure = provider + " failed: " + r.error(); break; }
+                    before = r.text();
+                    WalkChanger.Change c;
+                    try { c = WalkChanger.parse(before); WalkChanger.checkFiles(c, Path.of(base), Path.of(root)); }
+                    catch (WalkChanger.Refused e) { error = e.getMessage(); continue; }
+                    if (c.nothing()) { changed(generation, id, provider, t0, c.reply() + "\n\nNothing was changed.", null); return; }
+                    String wanted = c.files().stream().map(f -> f.path() + "  (" + f.content().lines().count() + " lines)").collect(java.util.stream.Collectors.joining("\n"));
+                    if (!wanted.isEmpty() && !wanted.equals(allowed)) {
+                        boolean[] yes = {false};
+                        ApplicationManager.getApplication().invokeAndWait(() -> yes[0] = !disposed && generation == connectionGeneration && id.equals(changing)
+                                && Messages.showDialog(project, "For your request, the agent also wants to create in " + base + ":\n\n" + wanted + "\n\nNothing that exists is overwritten. Create "
+                                        + (c.files().size() == 1 ? "this file?" : "these files?"), "Codewalk: New Files", new String[]{"Create", "Cancel the Change"}, 1, Messages.getQuestionIcon()) == 0,
+                                com.intellij.openapi.application.ModalityState.defaultModalityState());
+                        if (!yes[0]) { postForConnection(generation, () -> { if (id.equals(changing)) endChange(id, "Nothing was changed: you didn't allow the new files."); }); return; }
+                        allowed = wanted;
+                    }
+                    if (Thread.currentThread().isInterrupted()) return;
+                    WalkChanger.Applied done = WalkChanger.apply(c, spec, Path.of(root), new WalkChanger.Tools(python, engine, javaExe, plantuml), provider + " through the Codewalk plugin");
+                    if (!done.ok()) { error = done.error(); continue; }
+                    if (!c.files().isEmpty()) com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshNioFiles(c.files().stream().map(f -> Path.of(base).resolve(f.path())).toList());
+                    String made = wanted.isEmpty() ? "" : "\n\nNew files: " + c.files().stream().map(WalkChanger.NewFile::path).collect(java.util.stream.Collectors.joining(", "));
+                    changed(generation, id, provider, t0, c.reply() + made, done.file() == null ? null : done);
+                    return;
+                }
+                if (failure == null) failure = "the agent's change could not be used: " + error;
+            } catch (RuntimeException e) { failure = String.valueOf(e); }
+            if (Thread.currentThread().isInterrupted()) return;
+            String why = failure;
+            postForConnection(generation, () -> { if (id.equals(changing)) endChange(id, "Nothing was changed: " + why); });
+        });
+        tasks.add(changeTask);
+    }
+
+    /** The change is made (or needed none): the reply goes to the Q&A tab, and a new version is loaded at the next pause. */
+    private void changed(long generation, String id, String provider, long t0, String reply, WalkChanger.Applied made) {
+        postForConnection(generation, () -> {
+            if (!id.equals(changing)) {                                   // canceled in the very moment it was done
+                if (made != null) { endChange(id, "Canceled, but version " + made.version() + " was just written. It is not loaded; the walk list has it."); loadCatalog(); }
+                return;
+            }
+            JsonObject q = questions.get(id), a = new JsonObject();
+            a.addProperty("text", reply + (made == null ? "" : "\n\nVersion " + made.version() + ": " + made.file().getFileName()));
+            a.addProperty("by", provider + " · " + (System.nanoTime() - t0) / 1_000_000_000L + " s");
+            if (q != null) q.add("answer", a);
+            qaNote.remove(id + ":q"); answeringSince.remove(id + ":q");
+            changing = null; changeTask = null;
+            if (made != null) { pendingReload = made.file(); pendingVersion = made.version(); loadPending(); }
+            renderQa();
+        });
+    }
+
+    /** Loads a new version once the walk isn't playing: the player would stop in the middle of a phrase otherwise. */
+    private void loadPending() {
+        Path file = pendingReload;
+        PlayerClient c = client;
+        if (file == null || c == null || reloading) return;
+        int version = pendingVersion;
+        if (isPlaying()) { sayChange("Version " + version + " is ready: it loads when the walk pauses"); return; }
+        reloading = true;
+        long generation = connectionGeneration;
+        JsonObject a = new JsonObject(); a.addProperty("script", file.toString());
+        c.commandReply("reload", a, null).thenAccept(reply -> postForConnection(generation, () -> {
+            reloading = false;
+            String why = reply.has("error") && reply.get("error").isJsonPrimitive() ? reply.get("error").getAsString() : "";
+            if (!reply.get("ok").getAsBoolean() && why.startsWith("wait until")) return;      // an answer is being read: at the next event
+            if (file.equals(pendingReload)) pendingReload = null;
+            if (reply.get("ok").getAsBoolean()) sayChange("Version " + version + " is loaded: press " + (cont.isVisible() ? "Continue" : "▶") + " to go on");
+            else sayChange("Version " + version + " is written, but the player didn't load it: " + why);
+        }));
+    }
+
+    private void sayChange(String text) {
+        if (text.equals(changeStatus)) return;                            // said already: a later note may stand there now
+        changeStatus = text; discussNote = null; beforeDiscuss = null; discussSeen = false;
+        status.setText(text);
+    }
+
+    /** The player plays another version of the walk now (our change, or a coding session's): show that one. */
+    private void reloaded(PlayerEvent ev) {
+        applyOutline(dev.arahet.idea.core.Outline.fromHello(ev.raw));
+        JsonObject m = ev.raw.has("mapping") && ev.raw.get("mapping").isJsonObject() ? ev.raw.getAsJsonObject("mapping") : new JsonObject();
+        String script = text(m, "script");
+        if (running != null && !script.isEmpty() && PathResolver.inside(root, script)) {
+            walkFile = Path.of(script);
+            props.setValue(KEY_WALK, script);
+        }
+        walk = null; walkLoading = null; walkMissing = null;              // its phrases, code and diagrams are read again
+        svgCache.clear(); lastDiagramKey = null; lastFollowedId = null;
+        loadCatalog();
     }
 
     /** Sends discuss and shows its note; if the player refuses (HTTP 200, ok false), says why instead (review R2 #4). */
-    private void sendDiscuss(JsonObject args, String note) {
+    private void sendDiscuss(JsonObject args, String note) { sendDiscuss(args, note, null); }
+
+    /** {@code accepted} runs when the player has taken the Discuss (EDT). */
+    private void sendDiscuss(JsonObject args, String note, Runnable accepted) {
         PlayerClient c = client;
         if (c == null) { status.setText("Start a walk or attach to a player first"); return; }
         long generation = connectionGeneration;
         setDiscussNote(note);
         long seq = ++discussSeq;                                 // a later Discuss (or a disconnect) makes this reply stale
         c.commandReply("discuss", args, null).thenAccept(reply -> {
-            if (reply.get("ok").getAsBoolean()) return;
+            if (reply.get("ok").getAsBoolean()) { if (accepted != null) postForConnection(generation, accepted); return; }
             String why = reply.has("error") && reply.get("error").isJsonPrimitive() ? reply.get("error").getAsString() : "refused";
             postForConnection(generation, () -> {
                 if (seq != discussSeq || !note.equals(discussNote)) return;
@@ -1204,7 +1675,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
 
     JsonObject mcpGoDeeper(String qid) {
         JsonObject q = questions.get(qid);
-        if (q == null) return err("no question " + qid);
+        if (q == null || q.has("change")) return err("no question " + qid);
         CodewalkProjectSettings.Data pd = CodewalkProjectSettings.get(project).getState();
         if ("none".equals(pd.t2Provider) || pd.t2Session.isBlank()) return err("no Go deeper session set (⚙ settings › Go deeper session)");
         if (!CodewalkSettings.get().hasConsent(Consent.answerKey(true, pd.t2Provider)))
@@ -1271,6 +1742,7 @@ final class CodewalkPanel extends JPanel implements Disposable {
     private void showCenter(boolean welcomeCard) {
         welcomeShown = welcomeCard;
         ((java.awt.CardLayout) center.getLayout()).show(center, welcomeCard ? "welcome" : "tabs");
+        layOutCenter();
     }
 
     JsonObject mcpStatus() {
@@ -1343,7 +1815,8 @@ final class CodewalkPanel extends JPanel implements Disposable {
             JsonObject ans = q.has("answer") && q.get("answer").isJsonObject() ? q.getAsJsonObject("answer") : null;
             e.addProperty("answer", ans == null ? null : text(ans, "text"));
             e.addProperty("by", ans == null ? null : text(ans, "by"));
-            e.addProperty("note", qaNote.get(qid));
+            List<String> notes = notes(qid, false);
+            e.addProperty("note", notes.isEmpty() ? null : String.join(" · ", notes));
             qa.add(e);
         }
         o.add("qa", qa);

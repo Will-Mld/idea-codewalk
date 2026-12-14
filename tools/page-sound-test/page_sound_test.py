@@ -25,6 +25,11 @@ from where it was paused.
   9 the page is opened again during the answer, then Play from outside the page: the phrase plays and the walk moves on
  10 a second, silent page is open: Play after the answer sounds in one page only
 
+The voice switch (sound on/off, M):
+
+ 11 off while a phrase plays: the clip stops, the walk goes on as text with no sound; on again: the phrase on screen is said from its start
+ 12 off and on while paused: nothing sounds until Play, which says the phrase from its start; off while paused, Play: text only
+
 Usage (Windows Python): page_sound_test.py --page <page.html> [--engine <folder with codewalk.py>] [--walk <walk.json>]
           [--chrome <chrome.exe>] [--out <results.txt>] [--keep]
 """
@@ -279,6 +284,31 @@ try:
     mark = len(P.trace()); resumes(P, 10, at)
     who = {e.get("pageId") for e in P.trace()[mark:] if e.get("event") in ("audio-started", "audio-resumed")}
     check("10 only one page has the sound", who == {a_id}, who); stop(A); stop(B)
+
+    # 11-12: the voice switch --------------------------------------------------------------------------------------------
+    def sounds(t): return [e for e in t if e.get("kind") == "page" and e.get("event") in ("audio-started", "audio-resumed")]
+
+    P, A = begin("p11")
+    time.sleep(1.5); mark = len(P.trace()); P.cmd("sound", value="off")
+    check("11 off: the clip stops at once", bool(P.wait(lambda t: [e for e in t[mark:] if e.get("kind") == "page" and e.get("event") == "audio-paused"], 3)), [e.get("event") for e in P.trace()[mark:]])
+    nxt = P.wait(lambda t: phrase_events(t[mark:]), 25)
+    check("11 the walk goes on to the next phrase as text", bool(nxt) and nxt[0].get("phraseId") == ids[1] and not nxt[0].get("audio"), nxt)
+    check("11 nothing sounds while the voice is off", not sounds(P.trace()[mark:]), sounds(P.trace()[mark:]))
+    mark = len(P.trace()); P.cmd("sound", value="on")
+    hit = P.wait(lambda t: sounds(t[mark:]), 8)
+    check("11 on: the phrase on the screen is said from its start", bool(hit) and hit[0].get("phraseId") == ids[1] and hit[0]["currentTime"] < 0.5, hit)
+    check("11 the walk goes on with the voice", bool(P.wait(lambda t: [e for e in page_events(t[mark:], "audio-started") if e.get("phraseId") == ids[2]], 14))); stop(A)
+
+    P, A = begin("p12")
+    time.sleep(1.5); P.cmd("pause"); paused_at(P)
+    mark = len(P.trace()); P.cmd("sound", value="off"); P.cmd("sound", value="on"); time.sleep(2)
+    check("12 switched off and on while paused: nothing sounds yet", not sounds(P.trace()[mark:]), sounds(P.trace()[mark:]))
+    P.cmd("play"); hit = P.wait(lambda t: sounds(t[mark:]), 8)
+    check("12 Play says the phrase", bool(hit) and hit[0].get("phraseId") == ids[0], hit)
+    check("12 the walk moves on", bool(P.wait(lambda t: phrase_events(t[mark:]) and [e for e in phrase_events(t[mark:]) if e.get("phraseId") == ids[1]], 14)))
+    P.cmd("pause"); time.sleep(0.5); P.cmd("sound", value="off"); mark = len(P.trace()); P.cmd("play")
+    nxt = P.wait(lambda t: [e for e in phrase_events(t[mark:]) if e.get("phraseId") == ids[2]], 25)
+    check("12 off while paused, then Play: the walk goes on as text, with no sound", bool(nxt) and not nxt[0].get("audio") and not sounds(P.trace()[mark:]), sounds(P.trace()[mark:])); stop(A)
 finally:
     for p in procs: stop(p)
     say(f"{passed} passed, {failed} failed")

@@ -32,6 +32,7 @@ import org.jetbrains.annotations.NotNull;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
 import java.awt.Component;
@@ -69,6 +70,13 @@ import java.util.function.ToIntFunction;
  * Dialogs are answered by a TestDialog (headless IDEA routes Messages there); every message is recorded.
  */
 public final class OnboardingSelfTest implements ApplicationStarter {
+    static {                                                    // before any tree is made: it keeps its first icons
+        for (String k : List.of("Tree.collapsedIcon", "Tree.expandedIcon")) javax.swing.UIManager.put(k, new javax.swing.Icon() {     // this theme's own arrows can't be painted without a component
+            @Override public void paintIcon(Component c, java.awt.Graphics g, int x, int y) { g.setColor(java.awt.Color.DARK_GRAY); g.drawString(k.contains("collapsed") ? "▸" : "▾", x, y + 9); }
+            @Override public int getIconWidth() { return 9; }
+            @Override public int getIconHeight() { return 9; }
+        });
+    }
     static final String UUID = "7e57a002-0000-4000-8000-000000000002";
 
     // ---- notifications: registered as an application and a project listener in the test edition's plugin.xml
@@ -168,7 +176,7 @@ public final class OnboardingSelfTest implements ApplicationStarter {
         // ---- 1) the guide in the same place: the welcome card
         CodewalkSettings settings = CodewalkSettings.get();
         AtomicBoolean hiddenByCard = new AtomicBoolean();
-        WelcomeCard card = edt(() -> new WelcomeCard(alpha, () -> hiddenByCard.set(true)));
+        WelcomeCard card = edt(() -> new WelcomeCard(alpha, () -> hiddenByCard.set(true), () -> {}));
         List<String> st = statuses(card);
         check("card (fresh): Python found and checked", st.get(0).startsWith("Python 3.") && st.get(0).contains("python"), st.get(0));
         check("card (fresh): no voice key yet, no answerer, no Go deeper session",
@@ -404,12 +412,93 @@ public final class OnboardingSelfTest implements ApplicationStarter {
             } else check("follow: the kit's walk has a phrase without code just before one with code", false, walks.toString());
             // E1 (live review 8 Dec): the Discuss note left the status line only when something else wrote there
             edt(() -> ps2.mcpDiscuss("a test note"));
-            boolean discussing = waitFor(30, () -> callEdt(ps2::mcpStatus).get("statusLine").getAsString().contains("press Continue"));
+            // and the player is in it: two commands sent at once can arrive in either order (12 Dec: Continue came first)
+            boolean discussing = waitFor(30, () -> callEdt(ps2::mcpStatus).get("statusLine").getAsString().contains("press Continue")
+                    && "discussing".equals(callEdt(ps2::mcpStatus).getAsJsonObject("player").get("status").getAsString()));
             edt(() -> ps2.mcpCommand("continue", null));
             boolean noteGone = waitFor(60, () -> !callEdt(ps2::mcpStatus).get("statusLine").getAsString().contains("press Continue"));
             check("discuss: the note is shown, and goes once Continue lets the walk go on (E1)", discussing && noteGone,
                     String.valueOf(edt(ps2::mcpStatus).get("statusLine")));
             edt(() -> ps2.mcpCommand("pause", null));
+            // Ask opens the Q&A tab (and takes the welcome card away); it stays until the walk goes on, then Contents is back
+            java.util.function.Supplier<String> status = () -> callEdt(ps2::mcpStatus).getAsJsonObject("player").get("status").getAsString();
+            waitFor(30, () -> "paused".equals(status.get()));
+            com.intellij.ui.components.JBTabbedPane tabs = edt(() -> com.intellij.util.ui.UIUtil.findComponentOfType(ps2, com.intellij.ui.components.JBTabbedPane.class));
+            javax.swing.JTextField askField = edt(() -> com.intellij.util.ui.UIUtil.findComponentsOfType(ps2, javax.swing.JTextField.class).stream().filter(Component::isVisible).findFirst().orElseThrow());
+            AbstractButton askButton = edt(() -> button(ps2, "Ask"));
+            edt(() -> ps2.mcpCommand("play", null));
+            boolean contents0 = waitFor(60, () -> "playing".equals(status.get())) && callEdt(tabs::getSelectedIndex) == 0;
+            edt(() -> { askField.setText("What is this line for?"); askButton.doClick(); return null; });
+            boolean toQa = waitFor(30, () -> callEdt(tabs::getSelectedIndex) == 1), pausedByAsk = waitFor(10, () -> "paused".equals(status.get()));
+            Thread.sleep(1500);
+            check("ask: a question during play pauses the walk and opens the Q&A tab, which stays open",
+                    contents0 && toQa && pausedByAsk && callEdt(tabs::getSelectedIndex) == 1, contents0 + " " + toQa + " " + status.get());
+            edt(() -> ps2.mcpCommand("play", null));
+            check("ask: Play goes back to Contents", waitFor(30, () -> "playing".equals(status.get()) && callEdt(tabs::getSelectedIndex) == 0), status.get());
+            edt(() -> { tabs.setSelectedIndex(1); return null; });
+            edt(() -> ps2.mcpCommand("next", null));
+            Thread.sleep(2500);
+            check("ask: a Q&A tab opened by hand while the walk plays stays open at the next phrase", callEdt(tabs::getSelectedIndex) == 1, status.get());
+            edt(() -> ps2.mcpCommand("pause", null));
+            waitFor(30, () -> "paused".equals(status.get()));
+            edt(() -> { tabs.setSelectedIndex(0); ps2.showWelcome(); askField.setText("And this one?"); askButton.doClick(); return null; });
+            check("ask: with the welcome card open, a question closes it and shows the Q&A tab",
+                    waitFor(30, () -> !welcome(ps2) && callEdt(tabs::getSelectedIndex) == 1), welcome(ps2) + " " + callEdt(tabs::getSelectedIndex));
+            // Go deeper pressed while the quick answer is still on its way (live report 12 Dec: it seemed to stop), and asked at once
+            CodewalkSettings.Data ds = CodewalkSettings.get().getState();
+            CodewalkProjectSettings.Data deeperSet = CodewalkProjectSettings.get(sp).getState();
+            String consents0 = ds.consents, claude0 = ds.claudeExe, provider0 = ds.quickProvider;
+            Path claudeFake = env.resolve("fakes").resolve("claude.fake");
+            ds.quickProvider = "claude"; ds.claudeExe = env.resolve("fakes").resolve("claude.exe").toString();
+            deeperSet.t2Provider = "none"; deeperSet.t2Session = ""; deeperSet.t2Wsl = "";
+            answer = m -> m.contains("Allow?") ? 0 : 2;
+            AbstractButton deeperButton = edt(() -> button(ps2, "Go deeper"));
+            JEditorPane qaPane = edt(() -> (JEditorPane) all(ps2).stream().filter(c -> c instanceof JEditorPane e && e.getText().contains("deeper:")).findFirst().orElseThrow());
+            int asked = callEdt(ps2::mcpStatus).getAsJsonArray("qa").size();
+            edt(() -> { askField.setText("No session yet"); deeperButton.doClick(); return null; });
+            Thread.sleep(1000);
+            check("go deeper at once: without a session the panel says so, keeps the typed text and asks nothing",
+                    callEdt(ps2::mcpStatus).get("statusLine").getAsString().startsWith("No Go deeper session set") && callEdt(askField::getText).equals("No session yet")
+                            && callEdt(ps2::mcpStatus).getAsJsonArray("qa").size() == asked, String.valueOf(callEdt(ps2::mcpStatus).get("statusLine")));
+            deeperSet.t2Provider = "claude"; deeperSet.t2Session = "test-session";
+            Files.writeString(claudeFake, "signedIn=1\r\nquickMs=4000\r\ndeeperMs=12000\r\n");
+            edt(() -> { askField.setText("Both at once?"); askButton.doClick(); return null; });
+            boolean noteOld = waitFor(10, () -> !callEdt(ps2::mcpStatus).get("statusLine").getAsString().startsWith("No Go deeper session set"));
+            check("go deeper at once: that note goes with the next question", noteOld, String.valueOf(callEdt(ps2::mcpStatus).get("statusLine")));
+            boolean quickOn = waitFor(30, () -> lastQa(ps2, "Both at once?", "note").contains("claude quick is answering"));
+            String qid = lastQa(ps2, "Both at once?", "qid");
+            edt(() -> { qaPane.fireHyperlinkUpdate(new javax.swing.event.HyperlinkEvent(qaPane, javax.swing.event.HyperlinkEvent.EventType.ACTIVATED, null, "deeper:" + qid)); return null; });
+            String both = lastQa(ps2, "Both at once?", "note");
+            check("go deeper during a quick answer: both are shown as on their way", quickOn && both.contains("claude quick is answering") && both.contains("Go deeper: claude (test-session) is answering"), both);
+            boolean quickIn = waitFor(60, () -> lastQa(ps2, "Both at once?", "answer").equals("QUICK ANSWER"));
+            String after = lastQa(ps2, "Both at once?", "note");
+            boolean stillShown = callEdt(qaPane::getText).replaceAll("\\s+", " ").contains("Go deeper: claude (test-session) is answering");   // the pane wraps its HTML
+            check("go deeper during a quick answer: the quick answer arrives and Go deeper is still shown as on its way", quickIn && stillShown && after.contains("Go deeper: claude (test-session) is answering")
+                    && !after.contains("quick"), lastQa(ps2, "Both at once?", "answer") + " / " + after);
+            edt(() -> render(ps2, 380, "panel-go-deeper.png"));
+            check("go deeper during a quick answer: the deeper answer arrives", waitFor(60, () -> lastQa(ps2, "Both at once?", "answer").equals("DEEPER ANSWER"))
+                    && lastQa(ps2, "Both at once?", "note").isEmpty(), lastQa(ps2, "Both at once?", "answer") + " / " + lastQa(ps2, "Both at once?", "note"));
+            Files.writeString(claudeFake, "signedIn=1\r\nquickMs=9000\r\ndeeperMs=500\r\n");
+            edt(() -> { askField.setText("Deeper first?"); askButton.doClick(); return null; });
+            waitFor(30, () -> lastQa(ps2, "Deeper first?", "note").contains("claude quick is answering"));
+            edt(() -> ps2.mcpGoDeeper(lastQa(ps2, "Deeper first?", "qid")));
+            boolean deeperIn = waitFor(60, () -> lastQa(ps2, "Deeper first?", "answer").equals("DEEPER ANSWER"));
+            boolean quickEnded = waitFor(60, () -> lastQa(ps2, "Deeper first?", "note").isEmpty());
+            Thread.sleep(1500);
+            check("go deeper before the quick answer is in: a quick answer that comes later does not replace the deeper one",
+                    deeperIn && quickEnded && lastQa(ps2, "Deeper first?", "answer").equals("DEEPER ANSWER"), lastQa(ps2, "Deeper first?", "answer") + " / " + lastQa(ps2, "Deeper first?", "note"));
+            long quickBefore = answerCalls(false), deeperBefore = answerCalls(true);
+            edt(() -> { tabs.setSelectedIndex(0); askField.setText("Straight to it?"); deeperButton.doClick(); return null; });
+            boolean direct = waitFor(60, () -> lastQa(ps2, "Straight to it?", "answer").equals("DEEPER ANSWER"));
+            check("go deeper at once: the question goes to the session without a quick answer, and the Q&A tab opens",
+                    direct && answerCalls(false) == quickBefore && answerCalls(true) == deeperBefore + 1 && callEdt(tabs::getSelectedIndex) == 1 && callEdt(askField::getText).isEmpty(),
+                    direct + " quick " + (answerCalls(false) - quickBefore) + " deeper " + (answerCalls(true) - deeperBefore));
+            changeChecks(sp, ps2, tabs, qaPane, claudeFake);
+            shareChecks(sp, ps2, alpha, pa);
+            Files.writeString(claudeFake, "signedIn=1\r\n");
+            ds.consents = consents0; ds.claudeExe = claude0; ds.quickProvider = provider0;
+            deeperSet.t2Provider = "none"; deeperSet.t2Session = "";
+            answer = m -> 2;
             // F4: a card opened with ? stays when another window hides its own
             edt(() -> { pa.showWelcome(); ps2.showWelcome(); return null; });
             AbstractButton hide2 = edt(() -> button(ps2, "Hide This Card"));
@@ -425,11 +514,314 @@ public final class OnboardingSelfTest implements ApplicationStarter {
 
         // ---- nothing outside the plan was run
         List<String> calls = Files.exists(env.resolve("fakes").resolve("calls.log")) ? Files.readAllLines(env.resolve("fakes").resolve("calls.log")) : List.of();
-        List<String> made = calls.stream().filter(s -> !s.isBlank()).toList();
+        List<String> made = calls.stream().filter(s -> !s.isBlank() && !s.startsWith("claude -p")).toList();   // the answers asked for above are counted there
         check("no Codex or Claude call except the script's two sign-in checks; WSL only listed (the script, the card, the settings page)",
                 made.stream().distinct().sorted().toList().equals(List.of("claude auth status", "codex login status", "wsl -l -q"))
                         && made.stream().filter(c -> !c.equals("wsl -l -q")).count() == 2, calls.toString());
         Files.writeString(results.resolve("state.json"), stateJson(alpha).toString());
+    }
+
+    /** Voice on/off, and a walk that goes from one project to another as a file. {@code p} plays the starter's walk. */
+    private void shareChecks(Project sp, CodewalkPanel p, Project listener, CodewalkPanel lp) throws Exception {
+        java.util.function.Supplier<String> line = () -> callEdt(p::mcpStatus).get("statusLine").getAsString();
+        int port = edt(p::mcpStatus).get("port").getAsInt();
+        javax.swing.JCheckBox voice = edt(() -> (javax.swing.JCheckBox) button(p, "Voice"));
+        javax.swing.JComboBox<?> whose = edt(() -> (javax.swing.JComboBox<?>) all(p).stream().filter(c -> c instanceof javax.swing.JComboBox<?> b && String.valueOf(b.getSelectedItem()).endsWith("Neural")).findFirst().orElseThrow());
+        check("voice: on at first, and the player says so", callEdt(voice::isSelected) && player(port).get("sound").getAsBoolean(), player(port).toString());
+        edt(() -> p.mcpCommand("play", null));
+        waitFor(30, () -> "playing".equals(player(port).get("status").getAsString()));
+        edt(() -> { voice.doClick(); return null; });
+        boolean off = waitFor(20, () -> !player(port).get("sound").getAsBoolean());
+        check("voice: the tick box switches it off while the walk plays, and the walk goes on", off && !callEdt(whose::isEnabled) && "playing".equals(player(port).get("status").getAsString())
+                && !PropertiesComponent.getInstance().getBoolean("arahet.codewalk.sound", true), player(port).toString());
+        edt(() -> render(p, 380, "panel-voice-off.png"));
+
+        // ---- the script (the caption) folds and unfolds; the walk goes on
+        javax.swing.JToggleButton fold = edt(() -> (javax.swing.JToggleButton) all(p).stream().filter(c -> "script-toggle".equals(c.getName())).findFirst().orElseThrow());
+        javax.swing.JTextArea script = edt(() -> (javax.swing.JTextArea) all(p).stream().filter(c -> "script-text".equals(c.getName())).findFirst().orElseThrow());
+        java.util.function.BooleanSupplier scriptShown = () -> callEdt(() -> javax.swing.SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, script).isVisible());
+        java.util.function.IntSupplier topHeight = () -> callEdt(() -> ((java.awt.BorderLayout) p.getLayout()).getLayoutComponent(java.awt.BorderLayout.NORTH).getPreferredSize().height);
+        int unfoldedH = topHeight.getAsInt();
+        edt(() -> render(p, 380, "panel-script-unfolded.png"));
+        check("script: it starts unfolded, with a header 'Script', an accessible name and a tooltip", scriptShown.getAsBoolean() && !callEdt(p::scriptFolded) && callEdt(fold::getText).equals("▾ Script") && !callEdt(script::getText).isBlank()
+                && callEdt(() -> fold.getAccessibleContext().getAccessibleName()).equals("Script") && callEdt(fold::getToolTipText).startsWith("Fold the script") && callEdt(fold::isFocusable), callEdt(fold::getText));
+        edt(() -> { fold.doClick(); return null; });
+        check("script: a click folds it, the contents below get the space, and the walk goes on", !scriptShown.getAsBoolean() && callEdt(p::scriptFolded) && callEdt(fold::getText).equals("▸ Script") && callEdt(fold::getToolTipText).startsWith("Unfold the script")
+                && topHeight.getAsInt() < unfoldedH - 40 && "playing".equals(player(port).get("status").getAsString()) && PropertiesComponent.getInstance().getBoolean("arahet.codewalk.scriptFolded", false), unfoldedH + " -> " + topHeight.getAsInt());
+        edt(() -> render(p, 380, "panel-script-folded.png"));
+        Thread.sleep(2500);
+        check("script: while folded the player goes on and the text is still there when it is unfolded", "playing".equals(player(port).get("status").getAsString()) && !callEdt(script::getText).isBlank(), callEdt(script::getText));
+        CodewalkPanel other = edt(() -> new CodewalkPanel(sp));
+        check("script: folded is remembered for all projects (a new panel starts folded)", callEdt(other::scriptFolded), null);
+        edt(() -> { Disposer.dispose(other); return null; });
+        check("script: the arrow is reached by keyboard (Space presses it)", callEdt(() -> fold.getInputMap(JComponent.WHEN_FOCUSED).get(javax.swing.KeyStroke.getKeyStroke("pressed SPACE")) != null), null);
+        edt(() -> { fold.doClick(); return null; });
+        check("script: a second click unfolds it, and that is remembered too", scriptShown.getAsBoolean() && !callEdt(p::scriptFolded) && topHeight.getAsInt() > unfoldedH - 40 && !PropertiesComponent.getInstance().getBoolean("arahet.codewalk.scriptFolded", false), null);
+
+        // ---- Contents folds too: the whole part with the Q&A, and the tree to its chapter titles
+        javax.swing.JToggleButton foldContents = edt(() -> (javax.swing.JToggleButton) all(p).stream().filter(c -> "contents-toggle".equals(c.getName())).findFirst().orElseThrow());
+        javax.swing.JCheckBox chaptersBox = edt(() -> (javax.swing.JCheckBox) all(p).stream().filter(c -> "chapters-only".equals(c.getName())).findFirst().orElseThrow());
+        javax.swing.JTree tree = edt(() -> (javax.swing.JTree) all(p).stream().filter(c -> c instanceof javax.swing.JTree).findFirst().orElseThrow());
+        javax.swing.JTabbedPane lower = edt(() -> (javax.swing.JTabbedPane) all(p).stream().filter(c -> c instanceof javax.swing.JTabbedPane).findFirst().orElseThrow());
+        java.util.function.BooleanSupplier lowerShown = () -> callEdt(() -> lower.getParent().isVisible());
+        PropertiesComponent settings = PropertiesComponent.getInstance();
+        int chapters = callEdt(() -> tree.getModel().getChildCount(tree.getModel().getRoot())), allRows = callEdt(tree::getRowCount);
+        java.util.function.IntSupplier openChapters = () -> callEdt(() -> { int n = 0; Object top = tree.getModel().getRoot(); for (int i = 0; i < chapters; i++) if (tree.isExpanded(new javax.swing.tree.TreePath(new Object[]{top, tree.getModel().getChild(top, i)}))) n++; return n; });
+        check("contents: it starts unfolded with every chapter open", lowerShown.getAsBoolean() && callEdt(foldContents::getText).equals("▾ Contents") && !callEdt(chaptersBox::isSelected) && openChapters.getAsInt() == chapters && chapters > 2, chapters + " chapters, " + allRows + " rows");
+        edt(() -> { chaptersBox.doClick(); return null; });
+        check("contents: Chapters only leaves the titles and the chapter that is playing, and is remembered", openChapters.getAsInt() == 1 && callEdt(tree::getRowCount) < allRows && callEdt(tree::getSelectionPath) != null
+                && callEdt(() -> tree.isVisible(tree.getSelectionPath())) && settings.getBoolean("arahet.codewalk.chaptersOnly", false), openChapters.getAsInt() + " open, " + callEdt(tree::getRowCount) + " rows");
+        edt(() -> render(p, 380, "panel-chapters-only.png"));
+        Object chapterNow = callEdt(() -> tree.getSelectionPath().getPathComponent(1));
+        edt(() -> { button(p, "⏭").doClick(); return null; });
+        check("contents: in the next chapter, that one opens and the last one folds", waitFor(30, () -> callEdt(() -> tree.getSelectionPath() != null && tree.getSelectionPath().getPathComponent(1) != chapterNow)) && openChapters.getAsInt() == 1, openChapters.getAsInt() + " open");
+        edt(() -> { chaptersBox.doClick(); return null; });
+        check("contents: without it every chapter is open again", openChapters.getAsInt() == chapters && callEdt(tree::getRowCount) == allRows && !settings.getBoolean("arahet.codewalk.chaptersOnly", false), callEdt(tree::getRowCount) + " rows");
+        edt(() -> { foldContents.doClick(); return null; });
+        check("contents: the arrow folds the whole part, the walk goes on, and it is remembered", !lowerShown.getAsBoolean() && callEdt(foldContents::getText).equals("▸ Contents") && !callEdt(chaptersBox::isVisible)
+                && waitFor(30, () -> "playing".equals(player(port).get("status").getAsString())) && settings.getBoolean("arahet.codewalk.contentsFolded", false), player(port).toString());
+        edt(() -> render(p, 380, "panel-contents-folded.png"));
+        edt(() -> { var m = CodewalkPanel.class.getDeclaredMethod("showTab", int.class); m.setAccessible(true); m.invoke(p, 1); return null; });
+        check("contents: an answer opens the folded part on Q&A, only for now", lowerShown.getAsBoolean() && callEdt(lower::getSelectedIndex) == 1 && settings.getBoolean("arahet.codewalk.contentsFolded", false), null);
+        edt(() -> p.mcpCommand("pause", null)); waitFor(30, () -> "paused".equals(player(port).get("status").getAsString()));
+        edt(() -> p.mcpCommand("play", null));
+        check("contents: when the walk goes on it is folded again", waitFor(30, () -> !lowerShown.getAsBoolean()) && callEdt(lower::getSelectedIndex) == 0, null);
+        edt(() -> { foldContents.doClick(); return null; });
+        check("contents: a second click unfolds it, and that is remembered too", lowerShown.getAsBoolean() && callEdt(chaptersBox::isVisible) && !settings.getBoolean("arahet.codewalk.contentsFolded", false), null);
+
+        // ---- the whole name of a walk as a tooltip, on the closed list and on every row
+        javax.swing.JComboBox<?> list = edt(() -> (javax.swing.JComboBox<?>) all(p).stream().filter(c -> c instanceof javax.swing.JComboBox<?> b && b.getSelectedItem() instanceof WalkCatalog.Entry).findFirst().orElseThrow());
+        WalkCatalog.Entry chosen = (WalkCatalog.Entry) callEdt(list::getSelectedItem);
+        check("walks: the closed list has the whole name with its version as a tooltip", callEdt(list::getToolTipText).equals(chosen.tooltip()) && chosen.tooltip().contains("(version " + chosen.version() + ")") && chosen.tooltip().contains(chosen.title()), callEdt(list::getToolTipText));
+        boolean rows = callEdt(() -> {
+            for (int i = 0; i < list.getItemCount(); i++) {
+                WalkCatalog.Entry e = (WalkCatalog.Entry) list.getItemAt(i);
+                @SuppressWarnings("unchecked") javax.swing.ListCellRenderer<Object> r = (javax.swing.ListCellRenderer<Object>) list.getRenderer();
+                if (!e.tooltip().equals(((JComponent) r.getListCellRendererComponent(new javax.swing.JList<>(), e, i, false, false)).getToolTipText())) return false;
+            }
+            return list.getItemCount() > 0 && list.getPopupMenuListeners().length > 0;
+        });
+        check("walks: every row of the open list has it too", rows, null);
+        dev.arahet.idea.core.PlayerClient page = dev.arahet.idea.core.PlayerClient.forTest(port, ev -> {});       // what the player's page or another client does
+        JsonObject on = new JsonObject(); on.addProperty("value", "on");
+        page.commandReply("sound", on, null).get();
+        check("voice: switched on elsewhere, the panel shows it", waitFor(20, () -> callEdt(voice::isSelected) && callEdt(whose::isEnabled)), null);
+        Object m = edt(() -> p.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_M, 0)));
+        javax.swing.Action byKey = edt(() -> p.getActionMap().get(m));
+        edt(() -> { byKey.actionPerformed(new java.awt.event.ActionEvent(p, 0, "m")); return null; });
+        boolean keyOff = waitFor(20, () -> !player(port).get("sound").getAsBoolean());
+        edt(() -> { byKey.actionPerformed(new java.awt.event.ActionEvent(p, 0, "m")); return null; });
+        check("voice: the M key switches it off and on", keyOff && waitFor(20, () -> player(port).get("sound").getAsBoolean()) && PropertiesComponent.getInstance().getBoolean("arahet.codewalk.sound", true), null);
+        edt(() -> p.mcpCommand("pause", null));
+
+        // ---- export: one recording of the walk's first phrase is in the author's cache
+        WalkCatalog.Entry mine = WalkCatalog.list(Path.of(sp.getBasePath())).get(0);
+        JsonObject first = JsonParser.parseString(Files.readString(mine.file())).getAsJsonObject().getAsJsonArray("chapters").get(0).getAsJsonObject().getAsJsonArray("items").get(0).getAsJsonObject().getAsJsonArray("phrases").get(0).getAsJsonObject();
+        String key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest((callEdt(whose::getSelectedItem) + "\n" + first.get("text").getAsString()).getBytes(StandardCharsets.UTF_8))).substring(0, 24);
+        Path cache;
+        try (var s = Files.list(env.resolve("system").resolve("arahet-codewalk"))) { cache = s.filter(d -> d.getFileName().toString().startsWith(sp.getName() + "-")).findFirst().orElseThrow().resolve("tts-cache"); }
+        Files.createDirectories(cache);
+        Files.write(cache.resolve(key + ".mp3"), "ID3 a clip".getBytes(StandardCharsets.UTF_8));
+        Files.writeString(cache.resolve(key + ".json"), "{\"durationSec\": 2.0}");
+        Path file = env.resolve("files").resolve("a walk.codewalk.zip");
+        Files.createDirectories(file.getParent());
+        List<dev.arahet.idea.core.WalkShare.Plan> plans = new CopyOnWriteArrayList<>();
+        ShareWalk.exportAnswer = plan -> { plans.add(plan); return new ShareWalk.Choice(true, dev.arahet.idea.core.WalkShare.Record.NONE, true, file); };
+        edtRun(p::exportWalk);
+        boolean exported = waitFor(60, () -> NOTICES.stream().anyMatch(n -> n.getContent().startsWith("Walk exported: ")));
+        check("export: the dialog gets the numbers, and the notice says what is in the file", exported && plans.size() == 1 && plans.get(0).recorded() == 1 && plans.get(0).phrases() > 10 && plans.get(0).codeFiles() > 2
+                && Files.size(file) > 1000 && NOTICES.stream().anyMatch(n -> n.getContent().contains("1 of " + plans.get(0).phrases() + " phrases recorded")), plans + " " + DIALOGS);
+        edt(() -> render(new ShareWalk.ExportForm(plans.get(0), true).panel, 640, "export-dialog.png"));
+        ShareWalk.ExportForm form = edt(() -> new ShareWalk.ExportForm(plans.get(0), false));
+        check("export: recordings and code are not ticked by themselves, and recording more needs a key", !form.audio.isSelected() && !form.code.isSelected() && !form.record.isVisible()
+                && form.toRecord() == dev.arahet.idea.core.WalkShare.Record.NONE, null);
+        ShareWalk.ExportForm keyed = edt(() -> new ShareWalk.ExportForm(plans.get(0), true));
+        List<Object> picks = edt(() -> { List<Object> l = new ArrayList<>(); l.add(keyed.toRecord()); keyed.audio.doClick(); for (int i = 0; i < keyed.record.getItemCount(); i++) { keyed.record.setSelectedIndex(i); l.add(keyed.toRecord()); } return l; });
+        check("export: with a key it can record the missing phrases or all of them again", picks.toString().equals("[NONE, NONE, MISSING, ALL]"), picks.toString());
+        List<String> labels = edt(() -> { List<String> l = new ArrayList<>(); for (int i = 0; i < keyed.record.getItemCount(); i++) l.add(keyed.record.getItemAt(i)); return l; });
+        check("export: the choices that record say how long it takes", labels.size() == 3 && labels.get(0).equals("Use the recordings there are") && labels.get(1).endsWith(", " + dev.arahet.idea.core.WalkShare.duration(plans.get(0).estimateMissingSec()) + ")")
+                && labels.get(2).endsWith(", " + dev.arahet.idea.core.WalkShare.duration(plans.get(0).estimateAllSec()) + ")") && plans.get(0).estimateMissingSec() > 0, labels.toString());
+        line("INFO export choices: " + labels);
+
+        // ---- the walk shows code, the project has no public address: leaving the code out is asked about
+        check("export: the sample project has no repository address (so the question applies)", plans.get(0).repository() == null && ShareWalk.needsCodeQuestion(plans.get(0), false) && !ShareWalk.needsCodeQuestion(plans.get(0), true), String.valueOf(plans.get(0).repository()));
+        long notices0 = NOTICES.stream().filter(n -> n.getContent().startsWith("Walk exported: ")).count();
+        Path bare = env.resolve("files").resolve("without code.codewalk.zip");
+        ShareWalk.exportAnswer = plan -> new ShareWalk.Choice(false, dev.arahet.idea.core.WalkShare.Record.NONE, false, bare);
+        DIALOGS.clear();
+        answer = q -> 2;                                                                // Cancel
+        edtRun(p::exportWalk);
+        boolean asked0 = waitFor(60, () -> DIALOGS.stream().anyMatch(d -> d.contains("no public address")));
+        Thread.sleep(2000);
+        check("export: the question names the reason; Cancel exports nothing", asked0 && DIALOGS.get(0).contains("nobody else can import the walk") && !Files.exists(bare)
+                && NOTICES.stream().filter(n -> n.getContent().startsWith("Walk exported: ")).count() == notices0, DIALOGS.toString());
+        line("INFO code question: " + (DIALOGS.isEmpty() ? "" : DIALOGS.get(0)));
+        answer = q -> 1;                                                                // Export without them
+        edtRun(p::exportWalk);
+        check("export: 'Export without them' exports without code", waitFor(60, () -> NOTICES.stream().filter(n -> n.getContent().startsWith("Walk exported: ")).count() == notices0 + 1) && Files.exists(bare)
+                && NOTICES.stream().anyMatch(n -> n.getContent().contains("without code.codewalk.zip") && n.getContent().contains(", no code files)")), NOTICES.toString());
+        Files.delete(bare);
+        answer = q -> 0;                                                                // Add the code files
+        edtRun(p::exportWalk);
+        check("export: 'Add the code files' puts them in", waitFor(60, () -> NOTICES.stream().filter(n -> n.getContent().startsWith("Walk exported: ")).count() == notices0 + 2) && Files.exists(bare)
+                && NOTICES.stream().anyMatch(n -> n.getContent().contains("without code.codewalk.zip") && n.getContent().matches("(?s).*, \\d+ code files\\)\\..*")), NOTICES.toString());
+        DIALOGS.clear();
+        ShareWalk.exportAnswer = plan -> new ShareWalk.Choice(false, dev.arahet.idea.core.WalkShare.Record.NONE, true, env.resolve("files").resolve("ticked.codewalk.zip"));
+        edtRun(p::exportWalk);
+        check("export: with the code ticked there is no question", waitFor(60, () -> Files.exists(env.resolve("files").resolve("ticked.codewalk.zip"))) && DIALOGS.stream().noneMatch(d -> d.contains("no public address")), DIALOGS.toString());
+        ShareWalk.exportAnswer = plan -> { plans.add(plan); return new ShareWalk.Choice(true, dev.arahet.idea.core.WalkShare.Record.NONE, true, file); };
+
+        // ---- import into another project
+        Path root = Path.of(listener.getBasePath());
+        int before = WalkCatalog.list(root).size();
+        ShareWalk.importAnswer = file;
+        java.util.function.ToIntFunction<String> answer0 = answer;
+        DIALOGS.clear();
+        answer = q -> 1;
+        edtRun(lp::importWalk);
+        boolean asked = waitFor(60, () -> DIALOGS.stream().anyMatch(d -> d.startsWith("Import \"")));
+        Thread.sleep(1500);
+        check("import: it says what comes in and where; Cancel adds nothing", asked && DIALOGS.get(0).contains("code files it shows come with it") && DIALOGS.get(0).contains("for 1 of ") && DIALOGS.get(0).contains("only from people you trust")
+                && WalkCatalog.list(root).size() == before && !Files.exists(root.resolve("walks").resolve(mine.file().getParent().getFileName().toString()).resolve("audio")), DIALOGS.toString());
+        line("INFO import question: " + (DIALOGS.isEmpty() ? "" : DIALOGS.get(0).replace("\n", " / ")));
+        answer = q -> 0;
+        edt(() -> { lp.showWelcome(); return null; });
+        edtRun(lp::importWalk);
+        java.util.function.Supplier<String> there = () -> callEdt(lp::mcpStatus).get("statusLine").getAsString();
+        boolean imported = waitFor(60, () -> there.get().startsWith("Imported \""));
+        List<WalkCatalog.Entry> now = WalkCatalog.list(root);
+        WalkCatalog.Entry got = now.stream().filter(e -> dev.arahet.idea.core.WalkShare.recorded(e.file())).findFirst().orElse(null);
+        check("import: the walk is in the other project, playable and selected, and the welcome card is gone", imported && now.size() == before + 1 && got != null && got.playable() && got.version() == mine.version() && !welcome(lp)
+                && waitFor(20, () -> callEdt(lp::mcpWalks).stream().anyMatch(e -> e.file().equals(got.file()))), there.get() + " " + now + " " + DIALOGS);
+        edtRun(lp::importWalk);
+        check("import: the same file again is recognized, nothing is added", waitFor(60, () -> there.get().startsWith("This walk is here already")) && WalkCatalog.list(root).size() == now.size(), there.get());
+        if (got != null) {
+            edtRun(() -> { for (javax.swing.JComboBox<?> c : combos(lp)) for (int i = 0; i < c.getItemCount(); i++) if (c.getItemAt(i) instanceof WalkCatalog.Entry e && e.file().equals(got.file())) c.setSelectedIndex(i); button(lp, "Start").doClick(); });
+            boolean started = waitFor(60, () -> callEdt(lp::mcpStatus).get("stateReceived").getAsBoolean());
+            check("import: it starts with the recorded voice, without any key", started && player(edt(lp::mcpStatus).get("port").getAsInt()).get("soundReady").getAsBoolean(), there.get());
+            edt(lp::mcpStop);
+            waitFor(30, () -> !callEdt(lp::mcpStatus).get("startedByPlugin").getAsBoolean());
+        }
+        // ---- a second file with the same walk name: Replace / Keep both / Cancel
+        java.util.function.Function<String, Path> another = suffix -> {                 // the author's walk gets a new title; the file made from it
+            try {
+                JsonObject w = JsonParser.parseString(Files.readString(mine.file())).getAsJsonObject();
+                w.addProperty("title", w.get("title").getAsString() + suffix);
+                Files.writeString(mine.file(), w.toString());
+                Path f = env.resolve("files").resolve("second" + suffix.replaceAll("\\W", "") + ".codewalk.zip");
+                long n0 = NOTICES.stream().filter(n -> n.getContent().startsWith("Walk exported: ")).count();
+                ShareWalk.exportAnswer = plan -> new ShareWalk.Choice(true, dev.arahet.idea.core.WalkShare.Record.NONE, true, f);
+                edtRun(p::exportWalk);
+                if (!waitFor(60, () -> NOTICES.stream().filter(n -> n.getContent().startsWith("Walk exported: ")).count() > n0)) throw new IllegalStateException("no export");
+                return f;
+            } catch (Exception e) { throw new RuntimeException(e); }
+        };
+        Path second = another.apply(" (second)");
+        ShareWalk.exportAnswer = null;
+        WalkCatalog.Entry old = got;
+        String oldTitle = old == null ? "" : old.title();
+        Path oldFolder = old == null ? root : old.file().getParent();
+        ShareWalk.importAnswer = second;
+        DIALOGS.clear();
+        answer = q -> 2;                                                                // Cancel
+        edtRun(lp::importWalk);
+        boolean asked2 = waitFor(60, () -> DIALOGS.stream().anyMatch(d -> d.contains("has this walk already")));
+        Thread.sleep(1500);
+        check("import: a walk with the same name asks, says which version is there, and Cancel changes nothing", asked2 && DIALOGS.get(0).contains("in walks/" + oldFolder.getFileName() + " (version " + (old == null ? 0 : old.version()) + ")") && DIALOGS.get(0).contains("Replace moves that whole folder to walks/.replaced/")
+                && DIALOGS.get(0).contains("Keep both adds this one as walks/") && ShareWalk.REPLACE.equals("Replace") && ShareWalk.KEEP_BOTH.equals("Keep both")
+                && WalkCatalog.list(root).size() == now.size() && WalkCatalog.list(root).stream().anyMatch(e -> e.title().equals(oldTitle)) && !Files.exists(root.resolve("walks").resolve(".replaced")), DIALOGS.toString());
+        line("INFO replace question: " + (DIALOGS.isEmpty() ? "" : DIALOGS.get(0).replace("\n", " / ")));
+        if (got != null) {                                                              // the old walk is open in the player: Replace stops it first
+            edtRun(() -> { for (javax.swing.JComboBox<?> c : combos(lp)) for (int i = 0; i < c.getItemCount(); i++) if (c.getItemAt(i) instanceof WalkCatalog.Entry e && e.file().equals(got.file())) c.setSelectedIndex(i); button(lp, "Start").doClick(); });
+            check("replace: the old walk plays", waitFor(60, () -> callEdt(lp::mcpStatus).get("stateReceived").getAsBoolean()), there.get());
+        }
+        answer = q -> 0;                                                                // Replace
+        edtRun(lp::importWalk);
+        boolean replaced = waitFor(60, () -> there.get().contains("The old one is in walks/.replaced/"));
+        List<WalkCatalog.Entry> afterReplace = WalkCatalog.list(root);
+        Path trash = root.resolve("walks").resolve(".replaced");
+        List<Path> kept = Files.isDirectory(trash) ? Files.list(trash).toList() : List.of();
+        check("replace: the new walk is in place, the old one is whole in walks/.replaced/, and the list shows one walk", replaced && afterReplace.size() == now.size() && afterReplace.stream().anyMatch(e -> e.title().equals(oldTitle + " (second)"))
+                && afterReplace.stream().noneMatch(e -> e.title().equals(oldTitle)) && kept.size() == 1 && kept.get(0).getFileName().toString().startsWith(oldFolder.getFileName() + "-") && Files.isDirectory(kept.get(0).resolve("audio"))
+                && Files.readString(kept.get(0).resolve(old.file().getFileName())).contains(oldTitle) && there.get().contains(".replaced"), there.get() + " " + afterReplace + " " + kept);
+        check("replace: the player that had the old walk open was stopped first", got == null || waitFor(30, () -> !callEdt(lp::mcpStatus).get("startedByPlugin").getAsBoolean() && !callEdt(lp::mcpStatus).get("connected").getAsBoolean()), there.get());
+        check("replace: a notice says where the old walk is", NOTICES.stream().anyMatch(n -> n.getContent().startsWith("Walk replaced. The old one is in walks/.replaced/")), NOTICES.toString());
+        Path third = another.apply(" (third)");
+        ShareWalk.exportAnswer = null;
+        ShareWalk.importAnswer = third;
+        answer = q -> 1;                                                                // Keep both
+        edtRun(lp::importWalk);
+        boolean both = waitFor(60, () -> WalkCatalog.list(root).size() == now.size() + 1);
+        List<WalkCatalog.Entry> afterBoth = WalkCatalog.list(root);
+        check("import: Keep both adds the walk beside the other one, and the .replaced folder is not touched", both && afterBoth.stream().anyMatch(e -> e.title().endsWith("(second)")) && afterBoth.stream().anyMatch(e -> e.title().endsWith("(third)"))
+                && Files.list(trash).count() == 1 && there.get().startsWith("Imported \""), afterBoth + " " + there.get());
+        // ---- a change to an older version while a newer one is in its folder: asked before any agent starts
+        WalkCatalog.Entry older = afterBoth.stream().filter(e -> e.title().endsWith("(second)")).findFirst().orElse(null);
+        Path newerFile = older == null ? null : older.file().resolveSibling("newer.walk.json");
+        if (older != null) {
+            JsonObject nw = JsonParser.parseString(Files.readString(older.file())).getAsJsonObject();
+            nw.addProperty("version", older.version() + 1);
+            Files.writeString(newerFile, nw.toString());
+            int v = older.version();
+            String wanted = "You are on version " + v + ", but version " + (v + 1) + " is newer. A change to version " + v + " won't contain what version " + (v + 1) + " changed.";
+            edtRun(() -> { for (javax.swing.JComboBox<?> c : combos(lp)) for (int i = 0; i < c.getItemCount(); i++) if (c.getItemAt(i) instanceof WalkCatalog.Entry e && e.file().equals(older.file())) c.setSelectedIndex(i); button(lp, "Start").doClick(); });
+            check("newer: the older version plays", waitFor(60, () -> callEdt(lp::mcpStatus).get("stateReceived").getAsBoolean()), there.get());
+            java.util.function.IntSupplier logged = () -> { try { return Files.readAllLines(env.resolve("fakes").resolve("calls.log")).size(); } catch (java.io.IOException e) { return -1; } };
+            java.util.function.Supplier<String> qaText = () -> callEdt(lp::mcpStatus).toString();
+            int calls0 = logged.getAsInt();
+            edt(() -> lp.mcpCommand("play", null));
+            waitFor(30, () -> "playing".equals(callEdt(lp::mcpStatus).getAsJsonObject("player").get("status").getAsString()));
+            DIALOGS.clear();
+            answer = q -> q.contains("is newer") ? 2 : 1;                                // Cancel
+            discuss(lp, "Fix one");
+            boolean asked1 = waitFor(60, () -> DIALOGS.stream().anyMatch(d -> d.contains("is newer")));
+            Thread.sleep(1500);
+            check("newer: the question names both versions; Cancel starts no agent and sends nothing", asked1 && DIALOGS.get(0).equals(wanted) && logged.getAsInt() == calls0 && !qaText.get().contains("Fix one") && ShareWalk.class != null
+                    && there.get().contains("Nothing was changed") && callEdt(() -> all(lp).stream().anyMatch(c -> c instanceof javax.swing.JTextField f && f.getText().equals("Fix one"))), DIALOGS + " " + there.get());
+            // "Make this change" under an answer: after a Cancel the link is still there, so that it can be pressed again
+            boolean linkStays = edt(() -> {
+                JsonObject q = JsonParser.parseString("{\"id\": \"link-test\", \"text\": \"Explain it better\", \"answer\": {\"text\": \"A draft.\"}}").getAsJsonObject();
+                var put = CodewalkPanel.class.getDeclaredMethod("put", JsonObject.class); put.setAccessible(true); put.invoke(lp, q);
+                var from = CodewalkPanel.class.getDeclaredMethod("changeFrom", JsonObject.class); from.setAccessible(true); from.invoke(lp, q);
+                var render = CodewalkPanel.class.getDeclaredMethod("renderQa"); render.setAccessible(true); render.invoke(lp);
+                return all(lp).stream().anyMatch(c -> c instanceof javax.swing.JEditorPane e && e.getText().contains("change:link-test"));
+            });
+            check("newer: after a Cancel, 'Make this change' is still offered under the answer", linkStays && DIALOGS.stream().filter(d -> d.contains("is newer")).count() == 2 && logged.getAsInt() == calls0, DIALOGS.toString());
+            DIALOGS.clear();
+            answer = q -> q.contains("is newer") ? 1 : 1;                                // Change version anyway
+            discuss(lp, "Fix three");
+            check("newer: 'Change version anyway' goes on as before", waitFor(60, () -> qaText.get().contains("Fix three")) && DIALOGS.stream().anyMatch(d -> d.contains("is newer")), qaText.get());
+            waitFor(60, () -> qaText.get().contains("Nothing was changed") || qaText.get().contains("Version "));
+            DIALOGS.clear();
+            answer = q -> q.contains("is newer") ? 0 : 1;                                // Switch
+            discuss(lp, "Fix two");
+            boolean switched = waitFor(60, () -> there.get().contains("Version " + (v + 1) + " is loaded") || there.get().contains("Switching to version " + (v + 1)));
+            check("newer: Switch opens the newer version, keeps the note in the field and sends nothing", switched && !qaText.get().contains("Fix two") && callEdt(() -> all(lp).stream().anyMatch(c -> c instanceof javax.swing.JTextField f && f.getText().equals("Fix two"))), there.get());
+            edt(lp::mcpStop);
+            waitFor(30, () -> !callEdt(lp::mcpStatus).get("startedByPlugin").getAsBoolean());
+            com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(com.intellij.openapi.ui.TestInputDialog.DEFAULT);
+            Files.deleteIfExists(newerFile);
+        } else check("newer: the older version is in the list", false, afterBoth.toString());
+        answer = q -> 0;
+        Path broken = env.resolve("files").resolve("broken.zip");
+        Files.writeString(broken, "this is no zip");
+        ShareWalk.importAnswer = broken;
+        DIALOGS.clear();
+        edtRun(lp::importWalk);
+        check("import: a broken file is refused with a reason", waitFor(60, () -> DIALOGS.stream().anyMatch(d -> d.contains("not a valid walk file"))) && WalkCatalog.list(root).size() == afterBoth.size(), DIALOGS.toString());
+        ShareWalk.importAnswer = null; ShareWalk.exportAnswer = null;
+        answer = answer0;
+    }
+
+    private static List<javax.swing.JComboBox<?>> combos(JComponent root) {
+        List<javax.swing.JComboBox<?>> l = new ArrayList<>();
+        for (Component c : all(root)) if (c instanceof javax.swing.JComboBox<?> b) l.add(b);
+        return l;
+    }
+
+    /** The state that a running player reports itself. */
+    private static JsonObject player(int port) {
+        return JsonParser.parseString(dev.arahet.idea.core.PlayerClient.forTest(port, ev -> {}).getText("/api/state")).getAsJsonObject().getAsJsonObject("state");
     }
 
     // ================================================================ phase 2: the same folder after a restart
@@ -533,6 +925,183 @@ public final class OnboardingSelfTest implements ApplicationStarter {
 
     private static List<String> buttonTexts(JComponent root) {
         return all(root).stream().filter(c -> c instanceof AbstractButton && c.isVisible()).map(c -> ((AbstractButton) c).getText()).toList();
+    }
+
+    /** A field of the newest question with this text, from the panel's status; "" when absent. */
+    private static String lastQa(CodewalkPanel p, String question, String field) {
+        String v = "";
+        for (var e : callEdt(p::mcpStatus).getAsJsonArray("qa")) {
+            JsonObject q = e.getAsJsonObject();
+            if (question.equals(q.get("text").getAsString())) v = q.has(field) && !q.get(field).isJsonNull() ? q.get(field).getAsString() : "";
+        }
+        return v;
+    }
+
+    // ---- ✋ Discuss: an agent (the fake Claude) changes the walk that plays
+    private void discuss(CodewalkPanel p, String note) {
+        com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(m -> note);
+        callEdt(() -> { button(p, "✋ Discuss").doClick(); return null; });
+    }
+
+    private void nextAnswer(int n, String json) throws java.io.IOException { Files.writeString(env.resolve("fakes").resolve("change." + n + ".json"), json, StandardCharsets.UTF_8); }
+
+    private void changeChecks(Project sp, CodewalkPanel p, com.intellij.ui.components.JBTabbedPane tabs, JEditorPane qaPane, Path claudeFake) throws Exception {
+        CodewalkSettings.Data ds = CodewalkSettings.get().getState();
+        String gen0 = ds.genProvider;
+        java.util.function.Supplier<String> line = () -> callEdt(p::mcpStatus).get("statusLine").getAsString();
+        java.util.function.Supplier<JsonObject> player = () -> callEdt(p::mcpStatus).getAsJsonObject("player");
+        java.util.function.BooleanSupplier paused = () -> !"playing".equals(player.get().get("status").getAsString());
+        Path walk = edt(p::mcpWalks).get(0).file(), dir = walk.getParent();
+        String original = Files.readString(walk), stem = walk.getFileName().toString().replace(".walk.json", "");
+        ds.genProvider = "claude";
+        Files.writeString(claudeFake, "signedIn=1\r\nchangeMs=3000\r\n");
+        edt(() -> p.mcpCommand("pause", null));
+        waitFor(30, paused);
+        String here = player.get().get("phraseId").getAsString();
+        String insert = "{\"reply\": \"%s\", \"ops\": [{\"op\": \"insert_after\", \"phrase\": \"%s\", \"phrases\": [{\"id\": \"%s\", \"text\": \"%s\"}]}]}";
+
+        long calls0 = answerCalls(false);
+        answer = m -> 1;                                                          // Not Now
+        discuss(p, "Not allowed?");
+        boolean no = waitFor(30, () -> lastQa(p, "✋ Not allowed?", "note").startsWith("Nothing was changed: you didn't allow"));
+        check("change: without the consent nothing runs, and the Q&A tab says so", no && answerCalls(false) == calls0 && callEdt(tabs::getSelectedIndex) == 1, lastQa(p, "✋ Not allowed?", "note"));
+        edt(() -> p.mcpDiscuss("from an agent"));
+        Thread.sleep(3000);
+        check("change: a Discuss over MCP only leaves the note (no agent runs)", answerCalls(false) == calls0, null);
+
+        answer = m -> m.contains("Allow?") ? 0 : 1;
+        edt(() -> { tabs.setSelectedIndex(0); return null; });
+        nextAnswer(1, insert.formatted("I tried.", "no-such-phrase", "new.p1", "x"));      // refused: the agent is asked once more, with the reason
+        nextAnswer(2, insert.formatted("Added one phrase.", here, "new.p1", "This phrase is new."));
+        discuss(p, "Add a phrase here");
+        boolean working = waitFor(30, () -> lastQa(p, "✋ Add a phrase here", "note").contains("claude is changing the walk"));
+        check("change: Discuss opens the Q&A tab and shows that the agent works, with a Cancel link", working && callEdt(tabs::getSelectedIndex) == 1
+                && callEdt(qaPane::getText).contains("cancel:change-"), lastQa(p, "✋ Add a phrase here", "note"));
+        edt(() -> render(p, 380, "panel-changing.png"));
+        boolean loaded = waitFor(90, () -> line.get().startsWith("Version 2 is loaded: press Continue"));
+        String said = lastQa(p, "✋ Add a phrase here", "answer");
+        check("change: the new version is written, checked and loaded; the Q&A tab says what changed", loaded && said.contains("Added one phrase.") && said.contains("Version 2: " + stem + ".v2.walk.json"),
+                line.get() + " / " + said + " / " + lastQa(p, "✋ Add a phrase here", "note"));
+        edt(() -> render(p, 380, "panel-changed.png"));
+        String prompts = Files.readString(env.resolve("fakes").resolve("change-prompts.log"));
+        check("change: a refused answer is sent back with the reason; the agent has read-only tools", prompts.contains("could not be used: ") && prompts.contains("no-such-phrase not found")
+                && prompts.contains("Add a phrase here") && prompts.contains("phrase " + here) && Files.readAllLines(env.resolve("fakes").resolve("calls.log")).stream().filter(c -> c.startsWith("claude -p"))
+                .allMatch(c -> c.contains("--tools Read,Grep,Glob") && !c.contains("Write") && !c.contains("Edit")), null);
+        check("change: the old version is untouched, no draft is left", Files.readString(walk).equals(original) && names(dir).stream().noneMatch(n -> n.contains("rejected") || n.endsWith(".tmp")), names(dir).toString());
+        javax.swing.JTree toc = edt(() -> com.intellij.util.ui.UIUtil.findComponentOfType(p, javax.swing.JTree.class));
+        check("change: Contents has the new phrase, and the walk list has version 2 selected", waitFor(30, () -> callEdt(() -> treeText(toc)).contains("This phrase is new."))
+                && waitFor(30, () -> callEdt(() -> selectedWalk(p)).contains("(version 2)")), callEdt(() -> selectedWalk(p)));
+        check("change: the new phrase can be played", waitFor(30, () -> !callEdt(() -> p.mcpCommand("goto", "new.p1")).has("error")) && waitFor(30, () -> "new.p1".equals(player.get().get("phraseId").getAsString())), line.get());
+
+        // a new file: asked first; "no" changes nothing
+        edt(() -> p.mcpCommand("pause", null)); waitFor(30, paused);
+        Path code = edt(p::mcpWalks).get(0).walkRoot(), made = code.resolve("notes").resolve("example.md");
+        String withFile = "{\"reply\": \"Added an example file.\", \"ops\": [{\"op\": \"insert_after\", \"phrase\": \"new.p1\", \"phrases\": [{\"id\": \"new.p2\", \"text\": \"Here is the example.\", "
+                + "\"code\": {\"file\": \"notes/example.md\", \"start\": 1, \"end\": 1, \"anchor\": \"Example\"}}]}], \"files\": [{\"path\": \"notes/example.md\", \"content\": \"Example\\n\"}]}";
+        Files.writeString(claudeFake, "signedIn=1\r\nchangeMs=300\r\n");
+        nextAnswer(1, withFile);
+        DIALOGS.clear();
+        discuss(p, "With a file, refused");
+        boolean kept = waitFor(60, () -> lastQa(p, "✋ With a file, refused", "note").contains("you didn't allow the new files"));
+        check("change: a new file is asked about first, by name; No creates nothing and changes nothing", kept && DIALOGS.stream().anyMatch(m -> m.contains("notes/example.md")) && !Files.exists(made.getParent())
+                && names(dir).stream().noneMatch(n -> n.contains(".v3.")), DIALOGS.toString());
+        answer = m -> 0;
+        nextAnswer(1, withFile);
+        discuss(p, "With a file");
+        check("change: Yes creates the file and the phrase that shows it", waitFor(60, () -> line.get().startsWith("Version 3 is loaded")) && Files.isRegularFile(made)
+                && lastQa(p, "✋ With a file", "answer").contains("New files: notes/example.md"), line.get() + " / " + lastQa(p, "✋ With a file", "note"));
+
+        // Cancel ends the agent
+        Files.writeString(claudeFake, "signedIn=1\r\nchangeMs=20000\r\n");
+        nextAnswer(1, insert.formatted("Too late.", here, "new.p3", "Never."));
+        discuss(p, "Cancel me");
+        waitFor(30, () -> lastQa(p, "✋ Cancel me", "note").contains("is changing the walk"));
+        String cid = lastQa(p, "✋ Cancel me", "qid");
+        discuss(p, "A second one");
+        check("change: one change at a time", waitFor(20, () -> line.get().startsWith("One change at a time")) && lastQa(p, "✋ A second one", "qid").isEmpty(), line.get());
+        edt(() -> { qaPane.fireHyperlinkUpdate(new javax.swing.event.HyperlinkEvent(qaPane, javax.swing.event.HyperlinkEvent.EventType.ACTIVATED, null, "cancel:" + cid)); return null; });
+        Thread.sleep(2500);
+        boolean gone = ProcessHandle.allProcesses().noneMatch(h -> h.info().command().orElse("").equalsIgnoreCase(env.resolve("fakes").resolve("claude.exe").toString()));
+        check("change: Cancel ends the agent and changes nothing", lastQa(p, "✋ Cancel me", "note").startsWith("Canceled") && gone && names(dir).stream().noneMatch(n -> n.contains(".v4.")), lastQa(p, "✋ Cancel me", "note") + " gone " + gone);
+        Files.deleteIfExists(env.resolve("fakes").resolve("change.1.json"));
+
+        // ready while the walk plays: it is not cut off, the new version loads at the pause
+        Files.writeString(claudeFake, "signedIn=1\r\nchangeMs=4000\r\n");
+        nextAnswer(1, insert.formatted("Added while playing.", here, "new.p4", "Made while it played."));
+        discuss(p, "While it plays");
+        waitFor(30, () -> lastQa(p, "✋ While it plays", "note").contains("is changing the walk"));
+        edt(() -> p.mcpCommand("goto", here));
+        boolean waits = waitFor(60, () -> line.get().startsWith("Version 4 is ready: it loads when the walk pauses")) && "playing".equals(player.get().get("status").getAsString());
+        edt(() -> p.mcpCommand("pause", null));
+        check("change: ready during play, it waits for the pause and then loads", waits && waitFor(30, () -> line.get().startsWith("Version 4 is loaded")), waits + " / " + line.get());
+        edt(() -> p.mcpCommand("play", null));
+        check("change: the note goes when the walk goes on", waitFor(30, () -> "playing".equals(player.get().get("status").getAsString()) && !line.get().startsWith("Version 4")), line.get());
+        edt(() -> p.mcpCommand("pause", null)); waitFor(30, paused);
+
+        // an answer that changes nothing, and a coding session that listens
+        Files.writeString(claudeFake, "signedIn=1\r\nchangeMs=300\r\n");
+        nextAnswer(1, "{\"reply\": \"The parser is in a.py.\", \"ops\": []}");
+        discuss(p, "Only a question");
+        check("change: a question gets its answer, and no new version", waitFor(60, () -> lastQa(p, "✋ Only a question", "answer").contains("The parser is in a.py.")) && names(dir).stream().noneMatch(n -> n.contains(".v5.")), null);
+        // a request for a change typed as a question (live report 13 Dec: Ask and Go deeper explained it, and nothing was made)
+        Path fakes = env.resolve("fakes"), promptLog = fakes.resolve("change-prompts.log");
+        javax.swing.JTextField askField = edt(() -> com.intellij.util.ui.UIUtil.findComponentsOfType(p, javax.swing.JTextField.class).stream().filter(Component::isVisible).findFirst().orElseThrow());
+        Files.writeString(claudeFake, "signedIn=1\r\nchangeMs=300\r\nquickMs=300\r\ndeeperMs=300\r\n");
+        Files.writeString(fakes.resolve("quick.txt"), "CODEWALK-CHANGE");
+        nextAnswer(1, insert.formatted("Added from Ask.", here, "new.p5", "Asked for in the question field."));
+        edt(() -> { askField.setText("Add an example here"); button(p, "Ask").doClick(); return null; });
+        boolean fromAsk = waitFor(90, () -> line.get().startsWith("Version 5 is loaded"));
+        check("ask: a request for a change is passed on and made, without pressing Discuss", fromAsk && lastQa(p, "✋ Add an example here", "answer").contains("Added from Ask.")
+                && lastQa(p, "Add an example here", "answer").startsWith("You asked for a change, so I passed it on"), line.get() + " / " + lastQa(p, "Add an example here", "answer") + " / " + lastQa(p, "✋ Add an example here", "note"));
+        edt(() -> render(p, 380, "panel-ask-change.png"));
+        Files.writeString(fakes.resolve("deeper.txt"), "CODEWALK-CHANGE\nUse the parser in a.py, line 3.");
+        nextAnswer(1, insert.formatted("Added from Go deeper.", here, "new.p6", "Asked for with Go deeper."));
+        edt(() -> { askField.setText("Add a bigger example"); button(p, "Go deeper").doClick(); return null; });
+        check("go deeper: a request for a change is made too, with what the session found out as notes", waitFor(90, () -> line.get().startsWith("Version 6 is loaded"))
+                && Files.readString(promptLog).contains("<notes>\nUse the parser in a.py, line 3.\n</notes>"), line.get() + " / " + lastQa(p, "✋ Add a bigger example", "note"));
+        Files.writeString(fakes.resolve("quick.txt"), "You could add a phrase about the parser.");
+        nextAnswer(1, insert.formatted("Added from the link.", here, "new.p7", "Asked for with the link."));
+        edt(() -> { askField.setText("What is missing?"); button(p, "Ask").doClick(); return null; });
+        boolean plain = waitFor(60, () -> lastQa(p, "What is missing?", "answer").startsWith("You could add"));
+        Thread.sleep(1500);
+        check("ask: an ordinary answer changes nothing, and offers the change as a link", plain && names(dir).stream().noneMatch(n -> n.contains(".v7.")) && callEdt(qaPane::getText).contains("change:" + lastQa(p, "What is missing?", "qid")), null);
+        String linkId = lastQa(p, "What is missing?", "qid");
+        edt(() -> { qaPane.fireHyperlinkUpdate(new javax.swing.event.HyperlinkEvent(qaPane, javax.swing.event.HyperlinkEvent.EventType.ACTIVATED, null, "change:" + linkId)); return null; });
+        check("ask: the link makes the change, with the answer as notes", waitFor(90, () -> line.get().startsWith("Version 7 is loaded")) && Files.readString(promptLog).contains("<notes>\nYou could add a phrase about the parser.\n</notes>")
+                && !callEdt(qaPane::getText).contains("change:" + linkId), line.get() + " / " + lastQa(p, "✋ What is missing?", "note"));
+        Files.writeString(fakes.resolve("quick.txt"), "CODEWALK-CHANGE");
+        int dialogs = DIALOGS.size();
+        edt(() -> p.mcpAsk("Add something over MCP"));
+        check("ask: over MCP a request for a change starts nothing and opens no dialog", waitFor(60, () -> lastQa(p, "Add something over MCP", "answer").startsWith("This asks for a change. Press Discuss"))
+                && DIALOGS.size() == dialogs && lastQa(p, "✋ Add something over MCP", "qid").isEmpty(), lastQa(p, "Add something over MCP", "answer") + " / " + lastQa(p, "Add something over MCP", "note"));
+        long calls1 = answerCalls(false);
+        int port = edt(p::mcpStatus).get("port").getAsInt();
+        Thread listener = new Thread(() -> { try { new java.net.URI("http://127.0.0.1:" + port + "/api/wait?after=9999&timeout=25").toURL().openStream().readAllBytes(); } catch (Exception ignored) {} });
+        listener.setDaemon(true); listener.start();
+        Thread.sleep(1500);
+        discuss(p, "For the session");
+        check("change: a listening coding session gets the note; no second author is started", waitFor(30, () -> lastQa(p, "✋ For the session", "note").startsWith("A coding session is listening")) && answerCalls(false) == calls1,
+                lastQa(p, "✋ For the session", "note"));
+        com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(com.intellij.openapi.ui.TestInputDialog.DEFAULT);
+        ds.genProvider = gen0;
+    }
+
+    private static List<String> names(Path dir) throws java.io.IOException { try (var s = Files.walk(dir)) { return s.map(f -> f.getFileName().toString()).toList(); } }
+
+    private static String selectedWalk(CodewalkPanel p) {
+        return com.intellij.util.ui.UIUtil.findComponentsOfType(p, javax.swing.JComboBox.class).stream().map(javax.swing.JComboBox::getSelectedItem).filter(x -> x instanceof WalkCatalog.Entry).map(String::valueOf).findFirst().orElse("");
+    }
+
+    private static String treeText(javax.swing.JTree t) {
+        StringBuilder s = new StringBuilder();
+        var e = ((javax.swing.tree.DefaultMutableTreeNode) t.getModel().getRoot()).depthFirstEnumeration();
+        while (e.hasMoreElements()) s.append(e.nextElement()).append('\n');
+        return s.toString();
+    }
+
+    /** How many answers the fake Claude was asked for: in the Go deeper session, or quick ones. */
+    private long answerCalls(boolean deeper) throws java.io.IOException {
+        return Files.readAllLines(env.resolve("fakes").resolve("calls.log")).stream().filter(c -> c.startsWith("claude -p") && c.contains("--resume") == deeper).count();
     }
 
     private static AbstractButton button(JComponent root, String text) {
