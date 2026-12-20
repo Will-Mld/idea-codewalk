@@ -12,7 +12,7 @@ this plugin ships (see Building).
 ## Install
 
 IntelliJ IDEA 2026.2 or newer. **Settings › Plugins › ⚙ › Install Plugin from Disk…** and pick
-`codewalk-<version>.zip` (or install it from JetBrains Marketplace once it is listed there).
+`codewalk-<version>.zip` (or [install it from JetBrains Marketplace](https://plugins.jetbrains.com/plugin/37210-codewalk)).
 
 Needed: Python 3.10 or newer (detected on first use; **⚙ › Python** if it is somewhere unusual).
 Optional:
